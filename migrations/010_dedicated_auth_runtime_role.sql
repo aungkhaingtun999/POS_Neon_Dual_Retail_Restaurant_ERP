@@ -22,7 +22,7 @@ REVOKE ALL PRIVILEGES ON TABLE
   public.auth_audit_events,
   public.platform_owner_authorizations,
   public.auth_oauth_transactions
-FROM pos_neon_app;
+FROM PUBLIC, pos_neon_app;
 
 -- Auth runtime: only the operations used by OAuth/session middleware.
 GRANT SELECT, INSERT, UPDATE ON TABLE public.app_users TO pos_neon_auth;

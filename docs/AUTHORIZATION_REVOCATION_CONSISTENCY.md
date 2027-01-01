@@ -308,3 +308,40 @@ At feature-branch commit `aeab9ae30f4859f0335d6fdc79a158872eab009d`:
 The next unit must add transaction-time Auth-pool revalidation while holding
 this Business lock, with explicit action-role and database-time entitlement
 checks, then prove the lock ordering with two-pool concurrency tests.
+
+
+## Implementation checkpoint — transaction-time authorization boundary
+
+At feature-branch commit `76e88d02d698f32333f9a64708e0d9b4314d40a4`:
+
+- Added `withAuthorizedTenantTransaction(principal, tenantId, operation, work)`.
+  It takes the per-user Business DB transaction advisory lock first, then
+  begins an Auth DB transaction and locks the exact session, active user and
+  active tenant membership rows with `FOR SHARE`.
+- It rejects missing/revoked/expired sessions, inactive users, inactive or
+  mismatched memberships, and roles not allowed by the server-owned operation
+  matrix. The exact auth rows remain locked until the protected Business
+  transaction commits.
+- Tenant lifecycle and latest subscription rows are share-locked in the
+  Business transaction. Entitlement is evaluated against PostgreSQL
+  `now()`, not the application server clock.
+- Migrated all 10 service transaction entry points and all 3 router-level
+  direct transaction call sites to require the verified internal principal
+  and an explicit operation key. No tenant-ID-only compatibility signature
+  remains on those 13 business operations.
+- Route error handling preserves the helper's 401/403 authorization status.
+
+Important limits:
+- This implementation is a source-level transaction boundary, not proof of
+  live Neon behavior. The restricted runtime role's advisory-lock permission,
+  two-pool lock ordering, and actual RLS behavior still require the dedicated
+  synthetic Neon integration environment.
+- Logout and any future membership/user/session authorization writers must be
+  audited against the row-lock/advisory-lock protocol. The current logout
+  UPDATE is serialized by the session row lock held by protected operations,
+  but comprehensive revocation-writer coordination and concurrency tests are
+  still pending.
+- Do not claim strict revocation completion until deterministic concurrency
+  tests cover session logout, membership/role revocation, tenant suspension,
+  subscription expiry, and all 13 business operations.
+- No Neon SQL or migrations were executed.

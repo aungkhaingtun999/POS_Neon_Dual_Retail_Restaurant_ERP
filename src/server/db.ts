@@ -96,6 +96,7 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                    AND pg_has_role(r.oid,inherited_role.oid,'MEMBER')
               ) AS has_role_memberships,
               has_schema_privilege(current_user,'public','CREATE') AS can_create_in_public,
+              has_function_privilege(current_user,'pg_catalog.pg_advisory_xact_lock(bigint)','EXECUTE') AS has_user_advisory_lock_execute,
               EXISTS (
                 SELECT 1
                   FROM pg_class c
@@ -184,7 +185,7 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
       || row.has_executable_security_definer_functions
       || !row.has_required_select;
     const isolationFailure = expectedRole === 'pos_neon_app'
-      ? row?.has_any_auth_table_privilege || row?.has_auth_sequence_usage
+      ? row?.has_any_auth_table_privilege || row?.has_auth_sequence_usage || !row?.has_user_advisory_lock_execute
       : row?.has_any_business_table_privilege
         || row?.has_any_business_sequence_privilege
         || !row?.has_auth_sequence_usage;

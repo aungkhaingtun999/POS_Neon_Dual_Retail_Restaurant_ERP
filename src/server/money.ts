@@ -19,5 +19,10 @@ export function roundMoneyHalfUp(value: number, field = 'amount'): number {
     const remainder = digits % divisor;
     cents = quotient + (remainder * 2n >= divisor ? 1n : 0n);
   }
+  // A JavaScript number cannot preserve every cent above MAX_SAFE_INTEGER.
+  // Reject such values rather than silently persisting a rounded monetary amount.
+  if (cents > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`Invalid ${field}: amount exceeds the exact cent range.`);
+  }
   return Number(cents) / 100;
 }

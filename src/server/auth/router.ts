@@ -87,40 +87,68 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
     return;
   }
 
-  const db = await getAuthPool().connect();
+  const authDatabase = getAuthPool();
+  let nonceHash: string;
+  // Consume the OAuth state in a short transaction before contacting Google.
+  // Never hold a PostgreSQL row lock across an external network request.
+  const stateClient = await authDatabase.connect();
   try {
-    await db.query('BEGIN');
-    const tx = await db.query(
+    await stateClient.query('BEGIN');
+    const tx = await stateClient.query(
       `SELECT nonce_hash FROM public.auth_oauth_transactions
        WHERE state_hash=$1 AND consumed_at IS NULL AND expires_at > now()
        FOR UPDATE`,
       [sha256(state)],
     );
     if (!tx.rowCount) {
-      await db.query('ROLLBACK');
+      await stateClient.query('ROLLBACK');
       res.status(400).json({ error: 'Sign-in request expired or was already used.' });
       return;
     }
+    const consumed = await stateClient.query(
+      `UPDATE public.auth_oauth_transactions SET consumed_at=now()
+       WHERE state_hash=$1 AND consumed_at IS NULL
+       RETURNING state_hash`,
+      [sha256(state)],
+    );
+    if (!consumed.rowCount) {
+      await stateClient.query('ROLLBACK');
+      res.status(400).json({ error: 'Sign-in request expired or was already used.' });
+      return;
+    }
+    nonceHash = tx.rows[0].nonce_hash;
+    await stateClient.query('COMMIT');
+  } catch {
+    await stateClient.query('ROLLBACK').catch(() => undefined);
+    res.status(503).json({ error: 'Authentication service unavailable.' });
+    return;
+  } finally {
+    stateClient.release();
+  }
 
+  let payload;
+  try {
     const tokens = await oauth.getToken(code);
     if (!tokens.tokens.id_token) throw new Error('Missing Google ID token.');
     const ticket = await oauth.verifyIdToken({ idToken: tokens.tokens.id_token, audience: clientId });
-    const payload = ticket.getPayload();
+    payload = ticket.getPayload();
     if (!payload?.sub || payload.email_verified !== true || !payload.email) {
       throw new Error('Google identity is not verified.');
     }
-    const nonce = typeof req.query.nonce === 'string' ? req.query.nonce : '';
-    // The nonce is bound to the authorization request; recover it from the verified ID token.
-    if (!payload.nonce || sha256(payload.nonce) !== tx.rows[0].nonce_hash) {
+    if (!payload.nonce || sha256(payload.nonce) !== nonceHash) {
       throw new Error('Google nonce validation failed.');
     }
-    if (nonce) throw new Error('Unexpected nonce query parameter.');
+    if (typeof req.query.nonce === 'string') {
+      throw new Error('Unexpected nonce query parameter.');
+    }
+  } catch {
+    res.status(401).json({ error: 'Google sign-in was rejected. Please restart sign-in.' });
+    return;
+  }
 
-    await db.query(
-      `UPDATE public.auth_oauth_transactions SET consumed_at=now()
-       WHERE state_hash=$1 AND consumed_at IS NULL`,
-      [sha256(state)],
-    );
+  const db = await authDatabase.connect();
+  try {
+    await db.query('BEGIN');
     const userResult = await db.query(
       `INSERT INTO public.app_users(google_sub,email,email_verified,display_name,avatar_url,last_login_at)
        VALUES ($1,$2,true,$3,$4,now())
@@ -149,8 +177,6 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
           [user.id],
         )
       : { rowCount: 0, rows: [] };
-    // Do not join the RLS-protected tenants table before a tenant GUC exists.
-    // Tenant lifecycle and subscription are revalidated in requireTenantAccess.
     const membership = await db.query(
       `SELECT tenant_id,role
          FROM public.tenant_memberships
@@ -186,7 +212,7 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
     res.redirect('/auth/complete');
   } catch {
     await db.query('ROLLBACK').catch(() => undefined);
-    res.status(401).json({ error: 'Google sign-in was rejected. Please restart sign-in.' });
+    res.status(503).json({ error: 'Authentication service unavailable.' });
   } finally {
     db.release();
   }

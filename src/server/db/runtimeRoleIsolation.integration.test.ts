@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+
+const databaseUrl = process.env.DATABASE_URL;
+const authDatabaseUrl = process.env.AUTH_DATABASE_URL;
+const tenantA = process.env.TEST_TENANT_A_ID;
+const tenantB = process.env.TEST_TENANT_B_ID;
+const productA = process.env.TEST_PRODUCT_A_ID;
+const productB = process.env.TEST_PRODUCT_B_ID;
+const configured = Boolean(databaseUrl && authDatabaseUrl && tenantA && tenantB && productA && productB);
+const ssl = { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== '0' };
+
+test('Neon runtime role and tenant isolation (synthetic fixtures only)', { skip: !configured ? 'Set DATABASE_URL, AUTH_DATABASE_URL and synthetic TEST_TENANT_A/B + TEST_PRODUCT_A/B IDs.' : false }, async (t) => {
+  const business = new Pool({ connectionString: databaseUrl, ssl, max: 1, application_name: 'pos-neon-role-isolation-test-business' });
+  const auth = new Pool({ connectionString: authDatabaseUrl, ssl, max: 1, application_name: 'pos-neon-role-isolation-test-auth' });
+
+  try {
+    await t.test('both connections use the exact restricted runtime identities', async () => {
+      const businessRole = await business.query(
+        `SELECT current_user AS role, r.rolsuper, r.rolbypassrls, r.rolcreaterole,
+                r.rolcreatedb, r.rolreplication, r.rolinherit, r.rolcanlogin,
+                has_schema_privilege(current_user,'public','CREATE') AS can_create,
+                EXISTS (SELECT 1 FROM pg_roles x WHERE x.oid<>r.oid AND pg_has_role(r.oid,x.oid,'MEMBER')) AS has_membership
+           FROM pg_roles r WHERE r.rolname=current_user`,
+      );
+      const authRole = await auth.query(
+        `SELECT current_user AS role, r.rolsuper, r.rolbypassrls, r.rolcreaterole,
+                r.rolcreatedb, r.rolreplication, r.rolinherit, r.rolcanlogin,
+                has_schema_privilege(current_user,'public','CREATE') AS can_create,
+                EXISTS (SELECT 1 FROM pg_roles x WHERE x.oid<>r.oid AND pg_has_role(r.oid,x.oid,'MEMBER')) AS has_membership
+           FROM pg_roles r WHERE r.rolname=current_user`,
+      );
+      for (const [row, expected] of [[businessRole.rows[0], 'pos_neon_app'], [authRole.rows[0], 'pos_neon_auth']] as const) {
+        assert.ok(row, 'connected role must exist');
+        assert.equal(row.role, expected);
+        for (const flag of ['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication','rolinherit','can_create','has_membership'] as const) {
+          assert.equal(row[flag], false, `${expected} must not have ${flag}`);
+        }
+        assert.equal(row.rolcanlogin, true);
+      }
+    });
+
+    await t.test('auth and business table privileges are isolated in both directions', async () => {
+      const authTables = ['app_users','tenant_memberships','auth_sessions','auth_audit_events','platform_owner_authorizations','auth_oauth_transactions','auth_rate_limits'];
+      const businessTables = ['tenants','products','sales','sale_items','sale_payments','inventory_batches','inventory_balances','kitchen_orders','kitchen_order_items'];
+      for (const table of authTables) {
+        const r = await business.query(
+          'SELECT has_table_privilege(current_user,$1,\'SELECT\') OR has_table_privilege(current_user,$1,\'INSERT\') OR has_table_privilege(current_user,$1,\'UPDATE\') OR has_table_privilege(current_user,$1,\'DELETE\') AS has_access',
+          [`public.${table}`],
+        );
+        assert.equal(r.rows[0].has_access, false, `business role must not access ${table}`);
+      }
+      for (const table of businessTables) {
+        const r = await auth.query(
+          'SELECT has_table_privilege(current_user,$1,\'SELECT\') OR has_table_privilege(current_user,$1,\'INSERT\') OR has_table_privilege(current_user,$1,\'UPDATE\') OR has_table_privilege(current_user,$1,\'DELETE\') AS has_access',
+          [`public.${table}`],
+        );
+        assert.equal(r.rows[0].has_access, false, `auth role must not access ${table}`);
+      }
+    });
+
+    await t.test('tenant RLS hides all products without a tenant context', async () => {
+      const result = await business.query(
+        'SELECT id FROM public.products WHERE id = ANY($1::text[])',
+        [[productA, productB]],
+      );
+      assert.equal(result.rowCount, 0, 'no tenant context must reveal no tenant-owned product');
+    });
+
+    await t.test('tenant A can see its own fixture but cannot see tenant B fixture', async () => {
+      const client = await business.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenantA]);
+        await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantA]);
+        const own = await client.query('SELECT id,tenant_id FROM public.products WHERE id=$1 AND tenant_id=$2', [productA, tenantA]);
+        const other = await client.query('SELECT id FROM public.products WHERE id=$1 AND tenant_id=$2', [productB, tenantB]);
+        assert.equal(own.rowCount, 1, 'tenant A synthetic product fixture must exist and be visible');
+        assert.equal(own.rows[0].tenant_id, tenantA);
+        assert.equal(other.rowCount, 0, 'tenant A must not see tenant B product');
+        await client.query('ROLLBACK');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    });
+
+    await t.test('tenant A cannot insert a product owned by tenant B', async () => {
+      const client = await business.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenantA]);
+        await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantA]);
+        let denied = false;
+        try {
+          await client.query(
+            'INSERT INTO public.products(id,tenant_id,sku,name) VALUES($1,$2,$3,$4)',
+            [`isolation-probe-${randomUUID()}`, tenantB, `ISOLATION-${randomUUID()}`, 'Synthetic RLS isolation probe'],
+          );
+        } catch (error) {
+          denied = (error as { code?: string }).code === '42501';
+        }
+        assert.equal(denied, true, 'RLS WITH CHECK must reject cross-tenant insert');
+        await client.query('ROLLBACK');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    });
+
+    await t.test('transaction-local tenant context does not leak to the next transaction', async () => {
+      const client = await business.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenantA]);
+        await client.query('COMMIT');
+        await client.query('BEGIN');
+        const result = await client.query("SELECT current_setting('app.current_tenant_id',true) AS tenant_id");
+        assert.ok(!result.rows[0].tenant_id, 'transaction-local tenant context must be cleared after commit');
+        await client.query('ROLLBACK');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    });
+  } finally {
+    await Promise.all([business.end(), auth.end()]);
+  }
+});

@@ -4,10 +4,14 @@ import { listRestaurantTables, setRestaurantTableState } from './restaurantTable
 import { createRestaurantOrder, listKitchenQueue, transitionKitchenItem, type KitchenItemStatus, type RestaurantOrderInput } from './restaurantService.ts';
 import { settleRestaurantOrder, type RestaurantSettlementInput } from './restaurantSettlementService.ts';
 import { saveRestaurantRecipe, getRecipeConsumptionEstimate } from './restaurantRecipeService.ts';
-import { withAuthorizedTenantTransaction } from './db.ts';
+import { TenantAuthorizationError, withAuthorizedTenantTransaction } from './db.ts';
 import { TENANT_OPERATION_ROLES } from './auth/tenantRoles.ts';
 
 export const restaurantRouter = Router();
+
+function responseStatus(error: unknown, fallback: number): number {
+  return error instanceof TenantAuthorizationError ? error.statusCode : fallback;
+}
 restaurantRouter.use(requireSession, requireTenantAccess);
 
 function access(req: Request) {
@@ -29,8 +33,8 @@ restaurantRouter.get('/menu', async (req, res) => {
       ),
     );
     res.json({ products: result.rows });
-  } catch {
-    res.status(503).json({ error: 'Restaurant menu is temporarily unavailable.' });
+  } catch (error) {
+    res.status(responseStatus(error, 503)).json({ error: error instanceof Error ? error.message : 'Restaurant menu is temporarily unavailable.' });
   }
 });
 
@@ -40,7 +44,7 @@ restaurantRouter.get('/tables', async (req, res) => {
   try {
     const locationId = typeof req.query.locationId === 'string' ? req.query.locationId.slice(0, 100) : undefined;
     res.json({ tables: await listRestaurantTables(auth, tenant.tenantId, { locationId }) });
-  } catch { res.status(503).json({ error: 'Restaurant tables are temporarily unavailable.' }); }
+  } catch { res.status(responseStatus(error, 503)).json({ error: error instanceof Error ? error.message : 'Restaurant tables are temporarily unavailable.' }); }
 });
 
 restaurantRouter.patch('/tables/:tableId/status', requireTenantRoles(...TENANT_OPERATION_ROLES.restaurantTableStateUpdate), async (req, res) => {
@@ -53,7 +57,7 @@ restaurantRouter.patch('/tables/:tableId/status', requireTenantRoles(...TENANT_O
   try {
     res.json({ table: await setRestaurantTableState(auth, tenant.tenantId, req.params.tableId, state) });
   } catch (error) {
-    res.status(409).json({ error: error instanceof Error ? error.message : 'Table update failed.' });
+    res.status(responseStatus(error, 409)).json({ error: error instanceof Error ? error.message : 'Table update failed.' });
   }
 });
 
@@ -88,7 +92,7 @@ restaurantRouter.post('/orders', requireTenantRoles(...TENANT_OPERATION_ROLES.re
     });
     res.status(201).json(order);
   } catch (error) {
-    res.status(409).json({ error: error instanceof Error ? error.message : 'Restaurant order failed.' });
+    res.status(responseStatus(error, 409)).json({ error: error instanceof Error ? error.message : 'Restaurant order failed.' });
   }
 });
 
@@ -98,7 +102,7 @@ restaurantRouter.get('/kitchen-queue', async (req, res) => {
   try {
     const locationId = typeof req.query.locationId === 'string' ? req.query.locationId.slice(0, 100) : undefined;
     res.json({ items: await listKitchenQueue(auth, tenant.tenantId, { locationId }) });
-  } catch { res.status(503).json({ error: 'Kitchen queue is temporarily unavailable.' }); }
+  } catch { res.status(responseStatus(error, 503)).json({ error: error instanceof Error ? error.message : 'Kitchen queue is temporarily unavailable.' }); }
 });
 
 restaurantRouter.patch('/kitchen-items/:itemId/status', requireTenantRoles(...TENANT_OPERATION_ROLES.kitchenItemTransition), async (req, res) => {
@@ -111,7 +115,7 @@ restaurantRouter.patch('/kitchen-items/:itemId/status', requireTenantRoles(...TE
   try {
     res.json(await transitionKitchenItem(auth, tenant.tenantId, req.params.itemId, status));
   } catch (error) {
-    res.status(409).json({ error: error instanceof Error ? error.message : 'Kitchen status update failed.' });
+    res.status(responseStatus(error, 409)).json({ error: error instanceof Error ? error.message : 'Kitchen status update failed.' });
   }
 });
 
@@ -160,7 +164,7 @@ restaurantRouter.get('/orders/:orderId/summary', async (req, res) => {
     if (!summary) { res.status(404).json({ error: 'Restaurant order was not found.' }); return; }
     res.json({ order: summary });
   } catch {
-    res.status(503).json({ error: 'Restaurant order summary is temporarily unavailable.' });
+    res.status(responseStatus(error, 503)).json({ error: error instanceof Error ? error.message : 'Restaurant order summary is temporarily unavailable.' });
   }
 });
 
@@ -187,7 +191,7 @@ restaurantRouter.post('/orders/:orderId/settle', requireTenantRoles(...TENANT_OP
     });
     res.status(result.replayed ? 200 : 201).json(result);
   } catch (error) {
-    res.status(409).json({ error: error instanceof Error ? error.message : 'Restaurant settlement failed.' });
+    res.status(responseStatus(error, 409)).json({ error: error instanceof Error ? error.message : 'Restaurant settlement failed.' });
   }
 });
 
@@ -211,7 +215,7 @@ restaurantRouter.put('/recipes/:menuProductId', requireTenantRoles(...TENANT_OPE
     });
     res.json(result);
   } catch (error) {
-    res.status(409).json({ error: error instanceof Error ? error.message : 'Recipe update failed.' });
+    res.status(responseStatus(error, 409)).json({ error: error instanceof Error ? error.message : 'Recipe update failed.' });
   }
 });
 
@@ -222,6 +226,6 @@ restaurantRouter.get('/recipes/:menuProductId/estimate', async (req, res) => {
   try {
     res.json({ ingredients: await getRecipeConsumptionEstimate(auth, tenant.tenantId, req.params.menuProductId, quantity) });
   } catch (error) {
-    res.status(400).json({ error: error instanceof Error ? error.message : 'Recipe estimate failed.' });
+    res.status(responseStatus(error, 400)).json({ error: error instanceof Error ? error.message : 'Recipe estimate failed.' });
   }
 });

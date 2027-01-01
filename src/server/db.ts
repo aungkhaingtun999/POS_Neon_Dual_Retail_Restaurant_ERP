@@ -197,3 +197,127 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
   await verify(pool, 'pos_neon_app', 'public.sales');
   await verify(getAuthPool(), 'pos_neon_auth', 'public.app_users');
 }
+
+import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
+import { acquireUserAuthorizationLock } from './auth/authorizationLock.ts';
+import { TENANT_OPERATION_ROLES, type TenantOperation } from './auth/tenantRoles.ts';
+
+export class TenantAuthorizationError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: 401 | 403,
+  ) {
+    super(message);
+    this.name = 'TenantAuthorizationError';
+  }
+}
+
+/**
+ * Run a tenant operation only while holding the per-user Business DB lock and
+ * Auth DB row-share locks for the exact session, active user and membership.
+ *
+ * All authorization revocation writers must take the same Business advisory
+ * lock before changing these Auth rows. Until those writers are coordinated,
+ * this boundary must not be described as a complete global revocation protocol.
+ */
+export async function withAuthorizedTenantTransaction<T>(
+  principal: AuthorizationPrincipal,
+  tenantId: string,
+  operation: TenantOperation,
+  work: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  if (!principal?.userId || !principal.sessionTokenHash || !tenantId) {
+    throw new TenantAuthorizationError('A verified session and tenant are required.', 401);
+  }
+
+  const businessClient = await pool.connect();
+  let authClient: PoolClient | null = null;
+  let businessTransactionOpen = false;
+  let authTransactionOpen = false;
+  try {
+    await businessClient.query('BEGIN');
+    businessTransactionOpen = true;
+    await acquireUserAuthorizationLock(businessClient, principal.userId);
+
+    authClient = await getAuthPool().connect();
+    await authClient.query('BEGIN');
+    authTransactionOpen = true;
+    const authorization = await authClient.query(
+      `SELECT s.id AS session_id, u.id AS user_id, m.tenant_id, m.role
+         FROM public.auth_sessions s
+         JOIN public.app_users u ON u.id=s.user_id
+         JOIN public.tenant_memberships m ON m.user_id=u.id
+        WHERE s.session_token_hash=$1
+          AND s.user_id=$2
+          AND s.revoked_at IS NULL
+          AND s.expires_at > now()
+          AND u.status='active'
+          AND m.tenant_id=$3
+          AND m.status='active'
+        FOR SHARE OF s,u,m`,
+      [principal.sessionTokenHash, principal.userId, tenantId],
+    );
+    const membership = authorization.rows[0];
+    if (!membership) {
+      throw new TenantAuthorizationError('Session or tenant membership is no longer active.', 401);
+    }
+    const allowedRoles = TENANT_OPERATION_ROLES[operation];
+    if (!allowedRoles.includes(membership.role)) {
+      throw new TenantAuthorizationError('Tenant role is not permitted for this operation.', 403);
+    }
+
+    await businessClient.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+    await businessClient.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await businessClient.query("SELECT set_config('app.role', 'tenant_member', true)");
+
+    const tenantResult = await businessClient.query(
+      `SELECT tenant_id,tier::text AS tier,status::text AS lifecycle,
+              payment_status::text AS payment_status,
+              trial_ends_at,grace_ends_at
+         FROM public.tenants
+        WHERE tenant_id=$1 AND status::text IN ('Active','Trial','Grace')
+        FOR SHARE`,
+      [tenantId],
+    );
+    const tenant = tenantResult.rows[0];
+    if (!tenant) throw new TenantAuthorizationError('Tenant is suspended, deleted, or unavailable.', 403);
+
+    const subscriptionResult = await businessClient.query(
+      `SELECT current_period_end,trial_end,grace_end
+         FROM public.subscriptions
+        WHERE tenant_id=$1
+        ORDER BY updated_at DESC,created_at DESC
+        LIMIT 1
+        FOR SHARE`,
+      [tenantId],
+    );
+    const subscription = subscriptionResult.rows[0];
+    const clock = await businessClient.query('SELECT now() AS database_now');
+    const now = new Date(clock.rows[0].database_now).getTime();
+    const future = (value: string | Date | null | undefined) =>
+      value !== null && value !== undefined && new Date(value).getTime() > now;
+    const entitled = (tenant.lifecycle === 'Active' && tenant.payment_status === 'Paid'
+        && future(subscription?.current_period_end))
+      || (tenant.lifecycle === 'Trial'
+        && (future(tenant.trial_ends_at) || future(subscription?.trial_end)))
+      || (tenant.lifecycle === 'Grace'
+        && (future(tenant.grace_ends_at) || future(subscription?.grace_end)));
+    if (!entitled) {
+      throw new TenantAuthorizationError('Tenant subscription is not currently entitled to POS access.', 403);
+    }
+
+    const result = await work(businessClient);
+    await authClient.query('COMMIT');
+    authTransactionOpen = false;
+    await businessClient.query('COMMIT');
+    businessTransactionOpen = false;
+    return result;
+  } catch (error) {
+    if (authTransactionOpen && authClient) await authClient.query('ROLLBACK').catch(() => undefined);
+    if (businessTransactionOpen) await businessClient.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    authClient?.release();
+    businessClient.release();
+  }
+}

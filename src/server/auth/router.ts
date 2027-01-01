@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { OAuth2Client } from 'google-auth-library';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAuthPool } from '../db.ts';
+import { createAuthRateLimiter } from './rateLimit.ts';
 import { clearSessionCookie, createOpaqueToken, hashToken, sessionCookie } from './security.ts';
 import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './middleware.ts';
 
@@ -48,7 +49,7 @@ function configuredOwnerSubjects(): Set<string> {
     .split(',').map((value) => value.trim()).filter(Boolean));
 }
 
-authRouter.get('/google/start', async (_req, res) => {
+authRouter.get('/google/start', createAuthRateLimiter('google-start', 10, 900), async (_req, res) => {
   if (!oauth || !clientId) {
     res.status(503).json({ error: 'Google sign-in is not configured on this server.' });
     return;
@@ -76,7 +77,7 @@ authRouter.get('/google/start', async (_req, res) => {
   }
 });
 
-authRouter.get('/google/callback', async (req, res) => {
+authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 900), async (req, res) => {
   const state = typeof req.query.state === 'string' ? req.query.state : '';
   const code = typeof req.query.code === 'string' ? req.query.code : '';
   const stateCookie = readCookie(req, COOKIE_NAME);

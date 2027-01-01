@@ -190,3 +190,7 @@
 - Follow-up deadlock review found recipe save previously locked the menu parent first and then ingredient products in caller-provided order, while settlement pre-locks all ingredient products in sorted product-ID order. For products that can serve as both menu and ingredient, this allowed an avoidable inconsistent lock-order pattern.
 - Recipe save now collects the parent and all ingredient product IDs, deduplicates and sorts them, then acquires the complete set with one ordered `FOR UPDATE` query before recipe-row mutation. Validation uses the locked product rows. This aligns product lock ordering with Retail checkout and Restaurant settlement.
 - This reduces one identified source-level lock-order inversion; it does not prove global deadlock freedom. Any future inventory or recipe writer must follow the same product-first, sorted-ID protocol, and concurrent transaction tests against a disposable database are still required.
+
+### Migration 011 atomicity — 2027-01-02
+- Wrapped the complete stock movement ledger table, indexes, RLS policy and runtime grants in one explicit transaction. If any DDL or privilege statement fails, the migration should roll back as a unit rather than leave a partially secured ledger.
+- This remains a source-only migration change; it has not been applied to Neon.

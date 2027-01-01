@@ -13,6 +13,25 @@ function access(req: Request) {
   return { auth: request.auth, tenant: request.tenantAccess };
 }
 
+restaurantRouter.get('/menu', async (req, res) => {
+  const { tenant } = access(req);
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  try {
+    const result = await (await import('./db.ts')).withTenantTransaction(tenant.tenantId, (client) =>
+      client.query(
+        `SELECT id,sku,name,item_type,sale_price::text AS sale_price
+           FROM public.products
+          WHERE tenant_id=$1 AND is_active=true AND item_type IN ('menu','both')
+          ORDER BY name,id LIMIT 200`,
+        [tenant.tenantId],
+      ),
+    );
+    res.json({ products: result.rows });
+  } catch {
+    res.status(503).json({ error: 'Restaurant menu is temporarily unavailable.' });
+  }
+});
+
 restaurantRouter.get('/tables', async (req, res) => {
   const { tenant } = access(req);
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }

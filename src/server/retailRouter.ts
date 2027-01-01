@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireSession, requireTenantAccess, requireTenantRoles, type AuthenticatedRequest } from './auth/middleware.ts';
 import { listRetailProducts } from './retailCatalogService.ts';
-import { withTenantTransaction } from './db.ts';
+import { withAuthorizedTenantTransaction } from './db.ts';
 import { TENANT_OPERATION_ROLES } from './auth/tenantRoles.ts';
 import { completeRetailCheckout, type RetailCheckoutInput } from './retailCheckoutService.ts';
 
@@ -10,8 +10,10 @@ export const retailRouter = Router();
 retailRouter.use(requireSession, requireTenantAccess);
 
 retailRouter.get('/products', async (req, res) => {
-  const tenant = (req as AuthenticatedRequest).tenantAccess;
-  if (!tenant) {
+  const request = req as AuthenticatedRequest;
+  const auth = request.auth;
+  const tenant = request.tenantAccess;
+  if (!auth || !tenant) {
     res.status(403).json({ error: 'Tenant access is required.' });
     return;
   }
@@ -19,7 +21,7 @@ retailRouter.get('/products', async (req, res) => {
   const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 100;
   const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : '';
   try {
-    const products = await listRetailProducts(tenant.tenantId, { search, activeOnly: true, limit });
+    const products = await listRetailProducts(auth, tenant.tenantId, { search, activeOnly: true, limit });
     res.json({ products });
   } catch {
     res.status(503).json({ error: 'Retail catalog is temporarily unavailable.' });
@@ -30,7 +32,7 @@ retailRouter.get('/warehouses', async (req, res) => {
   const tenant = (req as AuthenticatedRequest).tenantAccess;
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   try {
-    const result = await withTenantTransaction(tenant.tenantId, (client) =>
+    const result = await withAuthorizedTenantTransaction(auth, tenant.tenantId, 'warehouseRead', (client) =>
       client.query(
         'SELECT id,name,code,is_default FROM public.warehouses WHERE tenant_id=$1 AND is_active=true ORDER BY is_default DESC,name,id',
         [tenant.tenantId],
@@ -59,7 +61,7 @@ retailRouter.post('/checkout', requireTenantRoles(...TENANT_OPERATION_ROLES.reta
     return;
   }
   try {
-    const result = await completeRetailCheckout(tenant.tenantId, {
+    const result = await completeRetailCheckout(auth, tenant.tenantId, {
       invoiceNo: String(body.invoiceNo ?? ''),
       idempotencyKey: String(body.idempotencyKey ?? ''),
       currency: body.currency === 'USD' || body.currency === 'THB' ? body.currency : 'MMK',

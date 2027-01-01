@@ -1,7 +1,8 @@
 import { Router, type Request } from 'express';
 import { OAuth2Client } from 'google-auth-library';
 import { createHash, randomBytes } from 'node:crypto';
-import { getAuthPool } from '../db.ts';
+import { getAuthPool, pool } from '../db.ts';
+import { revokeSessionWithAuthorizationLock } from './revokeSession.ts';
 import { createAuthRateLimiter } from './rateLimit.ts';
 import { clearSessionCookie, createOpaqueToken, hashToken, sessionCookie } from './security.ts';
 import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './middleware.ts';
@@ -235,18 +236,21 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
 
 authRouter.post('/logout', async (req, res) => {
   const token = readCookie(req, SESSION_COOKIE_NAME);
-  if (token) {
-    try {
-      await getAuthPool().query(
-        'UPDATE public.auth_sessions SET revoked_at=now() WHERE session_token_hash=$1 AND revoked_at IS NULL',
-        [hashToken(token)],
-      );
-    } catch {
-      // Always clear the browser cookie even if the auth database is unavailable.
-    }
-  }
   res.setHeader('Set-Cookie', clearSessionCookie());
-  res.status(204).end();
+  if (!token) {
+    res.status(204).end();
+    return;
+  }
+  try {
+    await revokeSessionWithAuthorizationLock(hashToken(token), pool, getAuthPool());
+    // The browser cookie is cleared and the server-side revoke transaction
+    // either committed or the session was already absent/revoked.
+    res.status(204).end();
+  } catch {
+    // Cookie clearing is best-effort local sign-out; do not report server-side
+    // revocation as successful when the coordinated database transaction failed.
+    res.status(503).json({ error: 'Local sign-out completed, but server-side session revocation could not be confirmed. Please retry sign-out.' });
+  }
 });
 
 authRouter.get('/me', requireSession, (req, res) => {

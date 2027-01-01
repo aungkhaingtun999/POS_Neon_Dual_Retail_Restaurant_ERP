@@ -130,7 +130,7 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
     stateClient.release();
   }
 
-  let payload: NonNullable<ReturnType<Awaited<ReturnType<OAuth2Client['verifyIdToken']>>['getPayload']>>;
+  let payload: { sub: string; email: string; nonce: string; name?: string; picture?: string };
   try {
     const tokens = await oauth.getToken(code);
     if (!tokens.tokens.id_token) throw new Error('Missing Google ID token.');
@@ -145,7 +145,13 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
     if (typeof req.query.nonce === 'string') {
       throw new Error('Unexpected nonce query parameter.');
     }
-    payload = verifiedPayload;
+    payload = {
+      sub: verifiedPayload.sub,
+      email: verifiedPayload.email,
+      nonce: verifiedPayload.nonce,
+      name: verifiedPayload.name,
+      picture: verifiedPayload.picture,
+    };
   } catch {
     res.status(401).json({ error: 'Google sign-in was rejected. Please restart sign-in.' });
     return;

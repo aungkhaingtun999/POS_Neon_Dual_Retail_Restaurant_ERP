@@ -3,6 +3,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { createHash, randomBytes } from 'node:crypto';
 import { pool } from '../db.ts';
 import { clearSessionCookie, createOpaqueToken, hashToken, sessionCookie } from './security.ts';
+import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './middleware.ts';
 
 export const authRouter = Router();
 
@@ -199,4 +200,18 @@ authRouter.post('/logout', async (req, res) => {
   }
   res.setHeader('Set-Cookie', clearSessionCookie());
   res.status(204).end();
+});
+
+authRouter.get('/me', requireSession, (req, res) => {
+  const auth = (req as AuthenticatedRequest).auth!;
+  res.json({
+    authenticated: true,
+    user: { id: auth.userId, email: auth.email },
+    platformOwner: auth.isPlatformOwner,
+  });
+});
+
+authRouter.get('/tenant-access', requireSession, requireTenantAccess, (req, res) => {
+  const access = (req as AuthenticatedRequest).tenantAccess!;
+  res.json({ authorized: true, tenant: access });
 });

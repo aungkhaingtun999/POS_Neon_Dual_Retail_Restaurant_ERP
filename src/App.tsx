@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 type DbStatus = {
   ok: boolean;
+  connected?: boolean;
   provider?: string;
   database?: string;
   postgresVersion?: string;
@@ -48,9 +49,9 @@ export default function App() {
       <section className="connection-card">
         <div className="connection-heading">
           <div><p className="eyebrow">DATABASE CONNECTION</p><h2>Neon PostgreSQL</h2></div>
-          <span className={status?.ok ? 'status good' : 'status bad'}>{checking ? 'CHECKING' : status?.ok ? 'CONNECTED' : 'NOT CONNECTED'}</span>
+          <span className={status?.ok ? 'status good' : 'status bad'}>{checking ? 'CHECKING' : status?.connected ? status.ok ? 'CONNECTED · SCHEMA READY' : 'CONNECTED · SETUP NEEDED' : 'NOT CONNECTED'}</span>
         </div>
-        <p className="connection-copy">{checking ? 'Checking the server connection…' : status?.ok ? 'Neon is connected and the required Retail + Restaurant tables are present.' : status?.missingTables?.length ? `Neon is connected, but schema setup is incomplete: ${status.missingTables.join(', ')}.` : status?.error ?? 'Database connection unavailable.'}</p>
+        <p className="connection-copy">{checking ? 'Checking the server connection…' : status?.connected && status.ok ? 'Neon is connected and the required Retail + Restaurant tables are present.' : status?.connected && status?.missingTables?.length ? `Neon is connected, but schema setup is incomplete: ${status.missingTables.join(', ')}.` : status?.error ?? 'Database connection unavailable.'}</p>
         {status?.ok && <div className="db-details"><span>Database<strong>{status.database}</strong></span><span>PostgreSQL<strong>{status.postgresVersion?.split(' ')[0]}</strong></span><span>Provider<strong>Neon</strong></span></div>}
         <div className="connection-footer"><small>{lastChecked ? `Last checked ${lastChecked}` : 'Not checked yet'}</small><button onClick={() => void checkDatabase()} disabled={checking}>{checking ? 'Checking…' : 'Check connection'}</button></div>
       </section>

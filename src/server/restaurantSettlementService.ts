@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { withTenantTransaction } from './db.ts';
+import { roundMoneyHalfUp } from './money.ts';
 import { consumeRestaurantRecipeIngredientsInTransaction } from './restaurantRecipeService.ts';
 
 export interface RestaurantSettlementInput {
@@ -13,8 +14,7 @@ export interface RestaurantSettlementInput {
 }
 
 function money(value: number): number {
-  if (!Number.isFinite(value) || value < 0) throw new Error('Invalid settlement amount.');
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  return roundMoneyHalfUp(value, 'settlement amount');
 }
 
 /**

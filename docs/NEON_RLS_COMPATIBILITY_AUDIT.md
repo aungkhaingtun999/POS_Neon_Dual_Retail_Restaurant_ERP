@@ -42,7 +42,7 @@ Provisioning that role and rotating the app's `DATABASE_URL` requires a controll
 
 ### gl_accounts decision
 
-A read-only Neon catalog inspection of `public.gl_accounts` confirmed these columns: `account_code` (primary key), `account_name`, `category`, `normal_balance`, and `is_active`. It has no `tenant_id` column and no tenant foreign key. Its structure is consistent with a shared/global chart-of-accounts reference table, not a tenant-owned ledger. RLS being disabled is therefore appropriate for read access to this global reference data.
+A read-only Neon catalog inspection of `public.gl_accounts` confirmed these columns: `account_code` (primary key), `account_name`, `category`, `normal_balance`, and `is_active`. It has no `tenant_id` column and no tenant foreign key. Its structure is consistent with a shared/global chart-of-accounts reference table, not a tenant-owned ledger. journal_lines.account_code references gl_accounts.account_code, while journal_lines separately carries store_id. RLS being disabled is therefore appropriate for read access to this global reference data.
 
 The runtime role must not mutate this shared chart. Migration 008 now explicitly revokes INSERT/UPDATE/DELETE from `pos_neon_app` and grants SELECT only. This migration remains unapplied.
 

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './auth/middleware.ts';
 import { listRetailProducts } from './retailCatalogService.ts';
+import { withTenantTransaction } from './db.ts';
 import { completeRetailCheckout, type RetailCheckoutInput } from './retailCheckoutService.ts';
 
 export const retailRouter = Router();
@@ -28,7 +29,7 @@ retailRouter.get('/warehouses', async (req, res) => {
   const tenant = (req as AuthenticatedRequest).tenantAccess;
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   try {
-    const result = await (await import('./db.ts')).withTenantTransaction(tenant.tenantId, (client) =>
+    const result = await withTenantTransaction(tenant.tenantId, (client) =>
       client.query(
         'SELECT id,name,code,is_default FROM public.warehouses WHERE tenant_id=$1 AND is_active=true ORDER BY is_default DESC,name,id',
         [tenant.tenantId],

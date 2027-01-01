@@ -245,3 +245,23 @@ The current source audit has identified that a complete implementation is not a 
 
 If any step remains unimplemented or untested, the security item stays open and the product must not claim strict revocation acknowledgement.
 
+
+
+## Implementation checkpoint — typed principal foundation
+
+At feature-branch commit `3c1e26806da6e020131e8eeb5901fe5403d44da8`:
+
+- Added `src/server/auth/authorizationPrincipal.ts` with a readonly internal
+  `AuthorizationPrincipal` contract: `userId`, `googleSub`, `email`,
+  `isPlatformOwner`, and `sessionTokenHash`.
+- `requireSession` retains the hash of the verified session token on the
+  internal request principal; `AuthenticatedRequest.auth` now uses the
+  shared interface.
+- The token hash must never be serialized, exposed to clients, or logged.
+- CI for this exact commit completed successfully on push and pull-request
+  workflows: TypeScript check, unit tests, and production build all passed.
+
+This completes sequencing item 1 (typed principal foundation) only. It does
+**not** implement transaction-time revalidation, advisory locking, coordinated
+logout/OAuth mutation ordering, or close the authorization-revocation race.
+Those requirements and all remaining acceptance gates above remain open.

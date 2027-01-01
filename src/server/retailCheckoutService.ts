@@ -216,8 +216,8 @@ export async function completeRetailCheckout(
         );
         if (balanceUpdate.rowCount !== 1) throw new Error(`Inventory balance is missing or insufficient for product ${line.productId}.`);
         await client.query(
-          "INSERT INTO public.stock_movements (id, tenant_id, product_id, product_name, warehouse_id, movement_type, qty_change, unit_cost, idempotency_key) VALUES ($1,$2,$3,$4,$5,'sale',$6,$7,$8)",
-          [randomUUID(), verifiedTenantId, line.productId, product.name, input.warehouseId, -line.quantity, totalCost / line.quantity, `sale:${input.idempotencyKey}:${lineIndex}:${line.productId}`],
+          "INSERT INTO public.stock_movements (id, tenant_id, product_id, product_name, warehouse_id, movement_type, qty_change, unit_cost, ref_no, idempotency_key) VALUES ($1,$2,$3,$4,$5,'sale',$6,$7,$8,$9)",
+          [randomUUID(), verifiedTenantId, line.productId, product.name, input.warehouseId, -line.quantity, totalCost / line.quantity, input.invoiceNo, `sale:${input.idempotencyKey}:${lineIndex}:${line.productId}`],
         );
       }
 

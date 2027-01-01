@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { withAuthorizedTenantTransaction } from './db.ts';
 import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
-import { assertRecipeUnitMatchesStockUnit } from './recipeValidation.ts';
+import { assertRecipeUnitMatchesStockUnit, calculateRecipeConsumptionQuantity } from './recipeValidation.ts';
 import { validateStockQuantity } from './quantity.ts';
 import { isSameRestaurantRecipeRequest } from './restaurantRecipeReplay.ts';
 
@@ -129,7 +129,7 @@ export async function consumeRestaurantRecipeIngredientsInTransaction(
   for (const [index, ingredient] of ingredients.rows.entries()) {
     assertRecipeUnitMatchesStockUnit(ingredient.recipe_unit, ingredient.stock_unit);
     if (!ingredient.track_stock) continue;
-    const required = Number(ingredient.qty) * menuQuantity / Number(recipe.yield_qty);
+    const required = calculateRecipeConsumptionQuantity(ingredient.qty, menuQuantity, recipe.yield_qty);
     let remaining = required;
     let cost = 0;
     const batches = await client.query(
@@ -191,9 +191,9 @@ export async function getRecipeConsumptionEstimate(
   if (!verifiedTenantId || !Number.isFinite(menuQuantity) || menuQuantity <= 0) throw new Error('Invalid estimate request.');
   return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'restaurantRecipeEstimateRead', async (client) => {
     const result = await client.query(
-      'SELECT ri.ingredient_product_id, ri.qty * $3 / r.yield_qty AS required_qty, ri.unit FROM public.recipes r JOIN public.recipe_ingredients ri ON ri.tenant_id = r.tenant_id AND ri.recipe_id = r.id WHERE r.tenant_id = $1 AND r.menu_product_id = $2 AND r.is_active = true ORDER BY ri.ingredient_product_id',
-      [verifiedTenantId, menuProductId, menuQuantity],
+      'SELECT ri.ingredient_product_id, ri.qty::text AS qty, r.yield_qty::text AS yield_qty, ri.unit FROM public.recipes r JOIN public.recipe_ingredients ri ON ri.tenant_id = r.tenant_id AND ri.recipe_id = r.id WHERE r.tenant_id = $1 AND r.menu_product_id = $2 AND r.is_active = true ORDER BY ri.ingredient_product_id',
+      [verifiedTenantId, menuProductId],
     );
-    return result.rows.map((row) => ({ ingredientProductId: row.ingredient_product_id, quantity: Number(row.required_qty), unit: row.unit }));
+    return result.rows.map((row) => ({ ingredientProductId: row.ingredient_product_id, quantity: calculateRecipeConsumptionQuantity(row.qty, menuQuantity, row.yield_qty), unit: row.unit }));
   });
 }

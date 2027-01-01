@@ -194,3 +194,7 @@
 ### Migration 011 atomicity — 2027-01-02
 - Wrapped the complete stock movement ledger table, indexes, RLS policy and runtime grants in one explicit transaction. If any DDL or privilege statement fails, the migration should roll back as a unit rather than leave a partially secured ledger.
 - This remains a source-only migration change; it has not been applied to Neon.
+
+### Stock movement runtime privilege integration coverage — 2027-01-02
+- Extended the explicitly opt-in Neon runtime-role integration suite to include `stock_movements` in the auth/business table isolation matrix.
+- Added assertions that `pos_neon_app` has SELECT and INSERT on the ledger but does not have UPDATE, DELETE or TRUNCATE. The test is skipped by default and requires the dedicated synthetic staging Neon integration opt-in; it has not been run against a live database in this work session.

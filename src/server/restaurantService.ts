@@ -5,6 +5,7 @@ import { validateRestaurantOrderHeader } from './restaurantValidation.ts';
 import { roundMoneyHalfUp } from './money.ts';
 import { validateStockQuantity } from './quantity.ts';
 import { isSameRestaurantOrderRequest } from './restaurantOrderReplay.ts';
+import { isKitchenItemStatusReplay } from './restaurantKitchenReplay.ts';
 
 export type RestaurantOrderType = 'dine_in' | 'takeaway' | 'delivery' | 'qr_order';
 export type KitchenItemStatus = 'pending' | 'preparing' | 'ready' | 'served' | 'cancelled';
@@ -192,13 +193,10 @@ export async function transitionKitchenItem(
     if (!locator.rows[0]) throw new Error('Kitchen item was not found.');
     // Serialize all KDS item transitions for the same order before aggregation.
     const parent = await client.query(
-      'SELECT id, paid_status FROM public.kitchen_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
+      'SELECT id, status, paid_status FROM public.kitchen_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
       [verifiedTenantId, locator.rows[0].order_id],
     );
     if (!parent.rows[0]) throw new Error('Restaurant order was not found.');
-    if (parent.rows[0].paid_status === 'paid' || parent.rows[0].paid_status === 'voided') {
-      throw new Error('A settled or voided restaurant order cannot be changed in the kitchen queue.');
-    }
     const found = await client.query(
       'SELECT id, order_id, status FROM public.kitchen_order_items WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
       [verifiedTenantId, itemId],
@@ -206,6 +204,15 @@ export async function transitionKitchenItem(
     const item = found.rows[0];
     if (!item) throw new Error('Kitchen item was not found.');
     const current = item.status as KitchenItemStatus;
+    // If a previous request committed but its response was lost, acknowledge
+    // the exact same requested state without issuing another write. Check this
+    // before the settled-order guard because replay is read-only.
+    if (isKitchenItemStatusReplay(current, nextStatus)) {
+      return { itemId, status: current, orderStatus: parent.rows[0].status };
+    }
+    if (parent.rows[0].paid_status === 'paid' || parent.rows[0].paid_status === 'voided') {
+      throw new Error('A settled or voided restaurant order cannot be changed in the kitchen queue.');
+    }
     if (!transitions[current]?.includes(nextStatus)) {
       throw new Error(`Invalid kitchen transition: ${current} -> ${nextStatus}.`);
     }

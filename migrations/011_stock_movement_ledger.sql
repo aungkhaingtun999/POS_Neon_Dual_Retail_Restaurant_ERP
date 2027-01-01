@@ -24,3 +24,19 @@ CREATE INDEX IF NOT EXISTS idx_stock_movements_tenant_product_created
 
 CREATE INDEX IF NOT EXISTS idx_stock_movements_tenant_warehouse_created
   ON public.stock_movements (tenant_id, warehouse_id, created_at DESC);
+-- The ledger is tenant data. Protect it even if the runtime role is not the
+-- table owner, and do not rely on migration 008's one-time table grant loop:
+-- migration 011 creates this table after migration 008 has already run.
+ALTER TABLE public.stock_movements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.stock_movements FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation ON public.stock_movements;
+CREATE POLICY tenant_isolation
+  ON public.stock_movements
+  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), ''))
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), ''));
+
+REVOKE ALL ON TABLE public.stock_movements FROM PUBLIC;
+GRANT SELECT, INSERT ON TABLE public.stock_movements TO pos_neon_app;
+REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
+  ON TABLE public.stock_movements FROM pos_neon_app;

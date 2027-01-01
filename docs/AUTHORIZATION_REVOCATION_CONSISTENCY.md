@@ -265,3 +265,24 @@ This completes sequencing item 1 (typed principal foundation) only. It does
 **not** implement transaction-time revalidation, advisory locking, coordinated
 logout/OAuth mutation ordering, or close the authorization-revocation race.
 Those requirements and all remaining acceptance gates above remain open.
+
+
+## Implementation checkpoint — centralized operation-role policy
+
+At feature-branch commit `f3b73afea7d325447a6ae26ec5d9f6d64c4263dc`:
+
+- Added a server-owned `TENANT_OPERATION_ROLES` matrix covering all 13
+  tenant-scoped operations (including the three router-level direct reads).
+- Updated the retail checkout and restaurant mutation route guards to consume
+  the centralized policy instead of duplicating role arrays.
+- Added unit coverage asserting the complete read/write role matrix and the
+  separation between cashier and kitchen capabilities.
+- Route guards remain an early rejection layer only. They still rely on the
+  middleware snapshot and do **not** constitute transaction-time revalidation.
+- The service signatures and 13 database transaction call sites are not yet
+  migrated to an authenticated principal. The authorization race remains open.
+
+Next implementation gate: introduce a transaction authorization context that
+requires both an `AuthorizationPrincipal` and a server-defined
+`TenantOperation`; then implement and test the coordination lock and exact
+session/membership revalidation before migrating business operations.

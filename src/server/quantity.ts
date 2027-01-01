@@ -7,7 +7,7 @@ export function validateStockQuantity(value: number, field = 'quantity'): number
   // Inspect the canonical decimal representation instead of multiplying by
   // 1,000: valid values such as 1.001 can fail that binary-float test.
   const raw = String(value).toLowerCase();
-  const match = raw.match(/^(\\d+)(?:\\.(\\d*))?(?:e([+-]?\\d+))?$/);
+  const match = raw.match(/^(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/);
   if (!match) throw new Error(`Invalid ${field}.`);
   const fraction = (match[2] ?? '').replace(/0+$/, '');
   const exponent = Number(match[3] ?? 0);

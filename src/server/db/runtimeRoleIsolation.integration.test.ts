@@ -180,6 +180,11 @@ test('Neon runtime role and tenant isolation (explicit synthetic staging opt-in 
       assert.equal(result.rowCount, 0, 'no tenant context must reveal no tenant-owned product');
     });
 
+    await t.test('stock movement ledger is hidden without tenant context', async () => {
+      const result = await business.query('SELECT id FROM public.stock_movements LIMIT 1');
+      assert.equal(result.rowCount, 0, 'ledger rows must remain invisible without an explicit tenant context');
+    });
+
     await t.test('tenant A can see its own fixture but cannot see tenant B fixture', async () => {
       const client = await business.connect();
       try {

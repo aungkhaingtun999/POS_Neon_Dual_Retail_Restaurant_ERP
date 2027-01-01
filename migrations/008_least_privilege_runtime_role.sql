@@ -27,7 +27,8 @@ BEGIN
      WHERE schemaname = 'public'
        AND tablename NOT IN (
          'app_users','tenant_memberships','auth_sessions','auth_audit_events',
-         'platform_owner_authorizations','auth_oauth_transactions','auth_rate_limits'
+         'platform_owner_authorizations','auth_oauth_transactions','auth_rate_limits',
+         'stock_movements'
        )
   LOOP
     EXECUTE format(

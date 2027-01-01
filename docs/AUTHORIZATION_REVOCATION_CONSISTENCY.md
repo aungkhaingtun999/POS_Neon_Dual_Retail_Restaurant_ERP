@@ -173,3 +173,45 @@ Do not start a partial implementation that changes only checkout/settlement or o
 6. two-pool concurrency tests and lock privilege verification.
 
 Until all six are covered, the advisory-lock protocol remains a proposal and the race remains open.
+
+## Follow-up source audit at HEAD 6248ee2
+
+The route and service implementations were re-read after the original inventory. The following details must be included in the coordinated migration:
+
+### Action-role policy that must be revalidated inside the transaction
+
+| Route / operation | Required current membership role |
+| --- | --- |
+| Retail checkout | owner, manager, cashier |
+| Restaurant table state update | owner, manager, cashier |
+| Restaurant order creation | owner, manager, cashier |
+| Kitchen item transition | owner, manager, kitchen |
+| Restaurant settlement | owner, manager, cashier |
+| Restaurant recipe save | owner, manager |
+| Retail products / warehouses read | any known active tenant role |
+| Restaurant menu / tables / kitchen queue / order summary / recipe estimate read | any known active tenant role |
+
+These role lists currently live in route middleware. They must become explicit server-side operation policy inputs to the transaction boundary. Do not derive the policy from a client value or from the middleware's earlier role snapshot. Unknown roles remain denied.
+
+### Principal propagation gap is wider than the service layer
+
+All tenant-scoped service functions currently accept a tenant ID as their first argument. The request principal must be propagated through each service boundary, not merely added to the database helper. This includes retail catalog, retail checkout, restaurant order creation, kitchen transition and queue listing, restaurant settlement, restaurant table listing/state update, recipe save and estimate. The router-level warehouse, menu and order-summary transactions also require conversion. Internal helpers that intentionally reuse the caller's transaction, such as recipe ingredient consumption during settlement, must continue receiving the existing transaction client and must not open a second authorization transaction.
+
+### Logout acknowledgement is currently weaker than a revocation guarantee
+
+The current `POST /logout` handler catches Auth database errors, always clears the browser cookie, and returns HTTP 204 even when the session revocation UPDATE failed. This is acceptable as best-effort local sign-out UX, but it cannot be represented as confirmed server-side revocation. The coordinated design must distinguish:
+- cookie clearing (always attempted);
+- confirmed Auth session revocation (only after the Auth update commits);
+- inability to confirm revocation (must not be reported as successful server-side revocation).
+
+The logout redesign must first resolve the session's immutable user ID from the token hash, acquire the namespaced Business transaction lock for that user, then re-read and revoke the exact session in Auth while holding the lock. The preliminary lookup must not itself authorize logout completion. The handler's HTTP response contract and client behavior must be specified before implementation.
+
+### Additional acceptance criteria
+
+- The action-role matrix above is covered by tests for role downgrade between middleware and business transaction.
+- Every protected service function rejects a tenant-only call at compile time and at runtime; no default principal or permissive compatibility overload is allowed.
+- A nested operation reuses its caller's transaction client and cannot silently fall back to the old tenant-only helper.
+- Logout tests distinguish database-confirmed revocation from cookie-only clearing and Auth database failure.
+- A business operation cannot commit after a logout response that claims confirmed revocation.
+- Read-only tenant data endpoints are included in the same transaction-time session, membership, role-validity, and entitlement checks; their read transaction must not rely solely on middleware state.
+

@@ -158,9 +158,8 @@ export async function transitionKitchenItem(
     let orderStatus = 'pending';
     if (values.every((value) => value === 'cancelled')) orderStatus = 'cancelled';
     else if (values.every((value) => value === 'served' || value === 'cancelled') && values.some((value) => value === 'served')) orderStatus = 'served';
-    else if (values.some((value) => value === 'preparing')) orderStatus = 'preparing';
+    else if (values.some((value) => value === 'preparing' || value === 'served')) orderStatus = 'preparing';
     else if (values.some((value) => value === 'ready')) orderStatus = 'ready';
-    else if (values.some((value) => value === 'served')) orderStatus = 'served';
 
     await client.query(
       'UPDATE public.kitchen_orders SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2',

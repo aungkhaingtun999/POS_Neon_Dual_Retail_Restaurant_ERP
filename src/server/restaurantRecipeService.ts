@@ -4,6 +4,7 @@ import { withAuthorizedTenantTransaction } from './db.ts';
 import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { assertRecipeUnitMatchesStockUnit } from './recipeValidation.ts';
 import { validateStockQuantity } from './quantity.ts';
+import { isSameRestaurantRecipeRequest } from './restaurantRecipeReplay.ts';
 
 export interface RecipeIngredientInput {
   ingredientProductId: string;
@@ -58,12 +59,22 @@ export async function saveRestaurantRecipe(
     }
 
     const current = await client.query(
-      'SELECT id FROM public.recipes WHERE tenant_id = $1 AND menu_product_id = $2 FOR UPDATE',
+      'SELECT id, yield_qty::text, instructions FROM public.recipes WHERE tenant_id = $1 AND menu_product_id = $2 FOR UPDATE',
       [verifiedTenantId, input.menuProductId],
     );
     let recipeId: string;
     if (current.rows[0]) {
       recipeId = current.rows[0].id;
+      const savedIngredients = await client.query(
+        'SELECT ingredient_product_id, qty::text, unit FROM public.recipe_ingredients WHERE tenant_id = $1 AND recipe_id = $2 ORDER BY ingredient_product_id',
+        [verifiedTenantId, recipeId],
+      );
+      if (isSameRestaurantRecipeRequest(
+        { yieldQuantity: current.rows[0].yield_qty, instructions: current.rows[0].instructions, ingredients: savedIngredients.rows },
+        { yieldQuantity, instructions: input.instructions ?? null, ingredients },
+      )) {
+        return { recipeId, ingredientCount: ingredients.length };
+      }
       await client.query(
         'UPDATE public.recipes SET yield_qty = $3, instructions = $4, is_active = true WHERE tenant_id = $1 AND id = $2',
         [verifiedTenantId, recipeId, yieldQuantity, input.instructions ?? null],

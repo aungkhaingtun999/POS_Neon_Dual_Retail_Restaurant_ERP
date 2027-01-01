@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { withTenantTransaction } from './db.ts';
+import { withAuthorizedTenantTransaction } from './db.ts';
+import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { roundMoneyHalfUp } from './money.ts';
 import { validateStockQuantity } from './quantity.ts';
 import { normalizePaymentMethod } from './paymentValidation.ts';
@@ -45,6 +46,7 @@ function money(value: number, field: string): number {
  * until a trusted authentication provider is integrated.
  */
 export async function completeRetailCheckout(
+  principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   input: RetailCheckoutInput,
 ): Promise<RetailCheckoutResult> {
@@ -82,7 +84,7 @@ export async function completeRetailCheckout(
   const paidTotal = money(payments.reduce((sum, p) => sum + p.amount, 0), 'paid total');
   if (paidTotal !== grandTotal) throw new Error('Payment total must equal the checkout total.');
 
-  return withTenantTransaction(verifiedTenantId, async (client) => {
+  return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'retailCheckout', async (client) => {
     const warehouse = await client.query(
       'SELECT id FROM public.warehouses WHERE tenant_id = $1 AND id = $2 AND is_active = true',
       [verifiedTenantId, input.warehouseId],

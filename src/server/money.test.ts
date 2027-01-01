@@ -19,3 +19,8 @@ test('rejects negative and non-finite amounts', () => {
     assert.throws(() => roundMoneyHalfUp(value), /Invalid amount/);
   }
 });
+
+test('rejects amounts whose cents cannot be represented exactly by JavaScript', () => {
+  assert.throws(() => roundMoneyHalfUp(1e308), /exact cent range/);
+  assert.throws(() => roundMoneyHalfUp(90_071_992_547_409.92), /exact cent range/);
+});

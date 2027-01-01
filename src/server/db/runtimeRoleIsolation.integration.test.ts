@@ -12,6 +12,9 @@ const tenantA = process.env.TEST_TENANT_A_ID;
 const tenantB = process.env.TEST_TENANT_B_ID;
 const productA = process.env.TEST_PRODUCT_A_ID;
 const productB = process.env.TEST_PRODUCT_B_ID;
+const authUserId = process.env.TEST_AUTH_USER_ID;
+const authSessionTokenHash = process.env.TEST_AUTH_SESSION_TOKEN_HASH;
+const authLockFixtureConfigured = Boolean(authUserId && authSessionTokenHash && /^[a-f0-9]{64}$/i.test(authSessionTokenHash));
 const configured = Boolean(databaseUrl && authDatabaseUrl && expectedDatabaseName && tenantA && tenantB && productA && productB);
 if (enabled && process.env.NODE_ENV === 'production') {
   throw new Error('Neon RLS integration tests are forbidden when NODE_ENV=production.');
@@ -22,8 +25,8 @@ if (enabled && !configured) {
 const ssl = { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== '0' };
 
 test('Neon runtime role and tenant isolation (explicit synthetic staging opt-in only)', { skip: !enabled ? 'Set NEON_RLS_INTEGRATION_TEST=1 only in a dedicated synthetic staging test environment.' : false }, async (t) => {
-  const business = new Pool({ connectionString: databaseUrl, ssl, max: 1, application_name: 'pos-neon-role-isolation-test-business' });
-  const auth = new Pool({ connectionString: authDatabaseUrl, ssl, max: 1, application_name: 'pos-neon-role-isolation-test-auth' });
+  const business = new Pool({ connectionString: databaseUrl, ssl, max: 2, application_name: 'pos-neon-role-isolation-test-business' });
+  const auth = new Pool({ connectionString: authDatabaseUrl, ssl, max: 2, application_name: 'pos-neon-role-isolation-test-auth' });
 
   try {
     await t.test('both connections use the exact restricted runtime identities', async () => {
@@ -87,6 +90,51 @@ test('Neon runtime role and tenant isolation (explicit synthetic staging opt-in 
       } finally {
         first.release();
         second.release();
+      }
+    });
+
+    await t.test('protected auth session row lock blocks a concurrent revocation update', {
+      skip: !authLockFixtureConfigured
+        ? 'Set TEST_AUTH_USER_ID and TEST_AUTH_SESSION_TOKEN_HASH for a pre-created synthetic active session fixture.'
+        : false,
+    }, async () => {
+      const holder = await auth.connect();
+      const revoker = await auth.connect();
+      try {
+        await holder.query('BEGIN');
+        const locked = await holder.query(
+          `SELECT id
+             FROM public.auth_sessions
+            WHERE user_id=$1 AND session_token_hash=$2
+              AND revoked_at IS NULL AND expires_at > now()
+            FOR SHARE`,
+          [authUserId, authSessionTokenHash],
+        );
+        assert.equal(locked.rowCount, 1, 'the configured synthetic session must exist, be active, and be unexpired');
+
+        await revoker.query('BEGIN');
+        await revoker.query("SET LOCAL lock_timeout = '250ms'");
+        let blockedByRowLock = false;
+        try {
+          await revoker.query(
+            `UPDATE public.auth_sessions
+                SET revoked_at=now()
+              WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`,
+            [locked.rows[0].id, authUserId],
+          );
+        } catch (error) {
+          blockedByRowLock = (error as { code?: string }).code === '55P03';
+        }
+        assert.equal(blockedByRowLock, true, 'revocation UPDATE must wait behind the protected transaction session FOR SHARE lock');
+        await revoker.query('ROLLBACK');
+        await holder.query('COMMIT');
+      } catch (error) {
+        await revoker.query('ROLLBACK').catch(() => undefined);
+        await holder.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        revoker.release();
+        holder.release();
       }
     });
 

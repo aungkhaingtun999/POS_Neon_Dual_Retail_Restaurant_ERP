@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { getAuthPool, withTenantTransaction } from '../db.ts';
 import { hashToken } from './security.ts';
+import { isTenantRoleAllowed, type TenantRole } from './tenantRoles.ts';
 
 const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Host-pos_session' : 'pos_session';
 
@@ -20,11 +21,10 @@ function cookieValue(req: Request, name: string): string | null {
   return null;
 }
 
-export function requireTenantRoles(...allowedRoles: string[]) {
-  const allowed = new Set(allowedRoles);
+export function requireTenantRoles(...allowedRoles: TenantRole[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const role = req.tenantAccess?.role;
-    if (!role || !allowed.has(role)) {
+    if (!isTenantRoleAllowed(role, allowedRoles)) {
       res.status(403).json({ error: 'Your tenant role is not permitted to perform this action.' });
       return;
     }

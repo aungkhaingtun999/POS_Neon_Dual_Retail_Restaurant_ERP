@@ -27,6 +27,15 @@ A separate Neon PostgreSQL edition of the POS platform. The original Firebase re
 4. Run `npm run dev`.
 5. Check `GET /api/health/db` to verify the database connection.
 
+## Current backend foundation
+
+- Tenant-scoped retail catalog and atomic checkout with FIFO batch consumption.
+- Restaurant table listing and safe table-state management.
+- Restaurant order creation and KDS item transitions / queue listing.
+- Recipe management, ingredient consumption estimates, and transaction-scoped FIFO ingredient deduction.
+- Restaurant settlement records sales and payments, consumes recipe ingredients, and releases the associated table in one transaction.
+- These service functions are not exposed as public API routes yet; trusted server authentication and authorization must be integrated first.
+
 ## Migration status
 
 This repository is a separate Neon-target foundation. The Firebase source application has not yet been copied wholesale or declared converted. Retail and restaurant screens, domain services, security controls, tests and assets must be migrated in controlled batches, replacing Firestore operations with PostgreSQL repositories and preserving business behavior. Do not connect this repository to Firebase.

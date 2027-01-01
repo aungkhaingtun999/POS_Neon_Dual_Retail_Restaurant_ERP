@@ -215,3 +215,33 @@ The logout redesign must first resolve the session's immutable user ID from the 
 - A business operation cannot commit after a logout response that claims confirmed revocation.
 - Read-only tenant data endpoints are included in the same transaction-time session, membership, role-validity, and entitlement checks; their read transaction must not rely solely on middleware state.
 
+### OAuth callback authorization-write ordering requirement
+
+The callback is also an authorization mutation path when a configured Google subject is granted an active `platform_owner_authorizations` row. It currently performs user upsert, optional owner-authorization insert, membership read, session insert, and audit insert inside one Auth-database transaction. It must not be omitted from a future lock protocol.
+
+A naïve change that begins the Auth transaction, locks/updates the user row, and then waits for the Business advisory lock can deadlock with a protected business transaction that already holds that advisory lock and is waiting to revalidate the same Auth user/session. The implementation must not acquire locks in that order.
+
+Before implementation, specify a safe identity-resolution and lock-acquisition algorithm for both existing and first-time Google identities. It must:
+- avoid holding Auth row locks or an open Auth transaction while waiting for the Business user lock;
+- handle two simultaneous first-time callbacks for the same Google subject without locking different provisional user IDs;
+- re-read the canonical user ID and status after acquiring the coordination lock;
+- ensure owner-authorization grants and new session creation are committed only under the agreed authorization ordering;
+- fail closed if the coordination lock cannot be acquired or the canonical identity changes during resolution.
+
+A preliminary lookup of `app_users.google_sub` is only a locator, never an authorization decision. The unique Google-subject constraint and concurrent callback behavior must be included in deterministic tests.
+
+### Implementation sequencing gate
+
+The current source audit has identified that a complete implementation is not a one-file database-helper change. The work must be delivered in dependency-ordered, reviewable units, but no unit may be described as closing the race until all required paths are integrated:
+
+1. Define a typed internal request principal containing immutable user ID and session-token hash; never serialize or log the hash.
+2. Define the exact transaction-time authorization result and denial/error contract, including role policy and database-time entitlement.
+3. Implement and test the namespaced transaction-scoped Business lock primitive and verify its EXECUTE privilege under the actual restricted business runtime role.
+4. Implement a safe Auth revalidation query and Business tenant/subscription row-lock protocol.
+5. Migrate all 13 current transaction entry points and every service signature; remove permissive tenant-ID-only compatibility paths from protected request workflows.
+6. Migrate logout and OAuth callback owner bootstrap, then provide a common lock contract for any future membership, user, session, and owner-authorization mutation.
+7. Add deterministic two-pool concurrency tests, including simultaneous first-time OAuth callbacks and role downgrade races.
+8. Verify the exact feature-branch HEAD with TypeScript, unit tests, build, and explicitly opted-in synthetic Neon integration tests before changing the release status.
+
+If any step remains unimplemented or untested, the security item stays open and the product must not claim strict revocation acknowledgement.
+

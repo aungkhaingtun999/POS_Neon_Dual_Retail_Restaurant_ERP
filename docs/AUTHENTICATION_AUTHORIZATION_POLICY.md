@@ -60,3 +60,8 @@ Google OAuth and tenant middleware are implemented in code but are not yet produ
 - OAuth start/callback use shared PostgreSQL fixed-window rate limits. Client IPs are stored only as HMAC-derived bucket identifiers. Configure AUTH_RATE_LIMIT_HMAC_KEY with a high-entropy secret and TRUST_PROXY_HOPS for the actual proxy chain.
 - State-changing API requests require an exact Origin match with APP_ORIGIN. Production startup fails closed when APP_ORIGIN is absent.
 - Migration 010 defines the auth role and rate-limit storage but is not applied. The separate credential must be provisioned out-of-band. No live role isolation, OAuth CSRF, or rate-limit integration test has been completed yet.
+
+
+## OAuth callback transaction handling
+
+The callback now consumes the single-use state row in a short database transaction and commits before contacting Google's token endpoint. This avoids holding a PostgreSQL row lock during an external network request. Token verification is followed by a separate transaction for user/membership/owner/session writes. Database connection failures return a controlled service-unavailable response.

@@ -19,13 +19,17 @@ A separate Neon PostgreSQL edition of the POS platform. The original Firebase re
 - Tenant isolation: PostgreSQL Row-Level Security (RLS), transaction-scoped tenant context, and server-side authorization
 - Secrets: server-side environment variables only; never commit `.env`
 
-## Local setup
+## Run the application locally
 
-1. Copy `.env.example` to `.env`.
-2. Set `DATABASE_URL` to the Neon connection string for the dedicated POS Neon project.
-3. Install dependencies with `npm install`.
-4. Run `npm run dev`.
-5. Check `GET /api/health/db` to verify the database connection.
+1. Use Node.js 22 or newer.
+2. Copy `.env.example` to `.env`.
+3. In the Neon Console, open the dedicated POS Neon project and copy the connection string for database `pos_firebase_backup` and role `pos_backup_owner`. Put it in `DATABASE_URL` in the local `.env` file. Never commit `.env` or paste the connection string into source code.
+4. Install dependencies with `npm install`.
+5. Start the combined React + Express application with `npm run dev`.
+6. Open `http://localhost:3000`. The landing dashboard checks `GET /api/health/db` and reports both Neon connectivity and required POS schema readiness.
+7. For a production build, run `npm run build`, then start with `NODE_ENV=production npm start`.
+
+The app and API run in one Express process. The Vite development middleware serves the React UI in development; the same server serves `dist/` in production. The application cannot connect until a valid Neon `DATABASE_URL` is configured in the runtime environment.
 
 ## Current backend foundation
 

@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { getAuthPool, withTenantTransaction } from '../db.ts';
 import { hashToken } from './security.ts';
 import { SESSION_AUTH_QUERY } from './sessionQuery.ts';
-import { isTenantRoleAllowed, type TenantRole } from './tenantRoles.ts';
+import { isKnownTenantRole, isTenantRoleAllowed, type TenantRole } from './tenantRoles.ts';
 
 const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Host-pos_session' : 'pos_session';
 
@@ -84,6 +84,10 @@ export async function requireTenantAccess(req: AuthenticatedRequest, res: Respon
     }
 
     const membership = memberships.rows[0];
+    if (!isKnownTenantRole(membership.role)) {
+      res.status(403).json({ error: 'Tenant membership role is invalid or unsupported.' });
+      return;
+    }
     const tenant = await withTenantTransaction(membership.tenant_id, async (client) => {
       const result = await client.query(
         `SELECT t.tenant_id,t.tier::text AS tier,t.status::text AS lifecycle,

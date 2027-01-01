@@ -121,13 +121,21 @@ restaurantRouter.get('/orders/:orderId/summary', async (req, res) => {
     const summary = await withTenantTransaction(tenant.tenantId, async (client) => {
       const orderResult = await client.query(
         `SELECT o.id, o.order_no AS "orderNo", o.order_type AS "orderType",
-                o.status, o.paid_status AS "paidStatus", o.subtotal::text,
+                o.status, o.paid_status AS "paidStatus",
+                COALESCE(b.subtotal, 0)::numeric(18,2)::text AS subtotal,
                 o.discount_amount::text AS "discountAmount",
                 o.service_charge::text AS "serviceCharge",
-                o.tax_amount::text AS "taxAmount", o.total::text,
+                o.tax_amount::text AS "taxAmount",
+                GREATEST(0, COALESCE(b.subtotal, 0) - o.discount_amount + o.service_charge + o.tax_amount)::numeric(18,2)::text AS total,
                 o.table_id AS "tableId", t.name AS "tableName", t.code AS "tableCode",
                 s.id AS "saleId", s.invoice_no AS "invoiceNo"
            FROM public.kitchen_orders o
+           LEFT JOIN (
+             SELECT tenant_id, order_id, SUM(qty * unit_price) AS subtotal
+               FROM public.kitchen_order_items
+              WHERE status <> 'cancelled'
+              GROUP BY tenant_id, order_id
+           ) b ON b.tenant_id = o.tenant_id AND b.order_id = o.id
            LEFT JOIN public.restaurant_tables t
              ON t.tenant_id = o.tenant_id AND t.id = o.table_id
            LEFT JOIN public.sales s

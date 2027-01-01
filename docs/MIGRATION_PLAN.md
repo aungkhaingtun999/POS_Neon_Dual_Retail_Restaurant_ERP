@@ -77,3 +77,10 @@
 - Added a tenant-scoped active warehouse listing endpoint for Retail checkout.
 - UI remains an early operational slice: Restaurant order entry/settlement UI, refunds, multiple payment methods (including KPay/Wave Money), customer management, full inventory and reporting screens remain to be built.
 - No Neon migrations or production deployments were performed. Build/lint/test status is still unverified because no GitHub Actions workflow run was returned for the latest commit.
+
+### Restaurant order entry and menu data isolation
+
+- Added a Restaurant order-entry UI for menu item selection, quantity and free-table dine-in / takeaway order creation.
+- Restaurant menu is now served by a dedicated tenant-scoped endpoint exposing only menu identifiers, names, item types and sale prices. It does not return retail product cost prices.
+- The UI refreshes table occupancy and kitchen queue after order creation.
+- Restaurant settlement/payment UI is not complete. Retail UI currently supports cash checkout only; external KPay/Wave Money provider integration is not implemented.

@@ -18,7 +18,7 @@ GRANT USAGE ON SCHEMA public TO pos_neon_app;
 -- Business runtime must never access server-managed authentication tables.
 -- Keep this exclusion here as well as in migration 010 so reapplying 008
 -- cannot silently restore auth-table privileges to pos_neon_app.
-DO $
+DO $grant$
 DECLARE item record;
 BEGIN
   FOR item IN
@@ -37,7 +37,7 @@ BEGIN
   END LOOP;
 END $grant$;
 
-DO $
+DO $grant$
 DECLARE item record;
 BEGIN
   FOR item IN

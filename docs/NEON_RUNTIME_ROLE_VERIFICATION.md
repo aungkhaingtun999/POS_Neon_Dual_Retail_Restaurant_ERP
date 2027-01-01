@@ -65,6 +65,14 @@ These are separate integration tests and are **not** part of the read-only catal
 
 For tests that temporarily create a synthetic row, use a transaction and roll it back. Do not execute test writes on a shared or production database. Confirm the test fixture cleanup and row counts before ending the test session.
 
+## Expired authentication record cleanup
+
+The application opportunistically performs bounded cleanup every 100 successful rate-limit checks per server process. Each cleanup batch removes at most 500 expired rate-limit rows and 500 OAuth transaction rows. OAuth state records are retained for at least one day after expiry to support short-term diagnosis while preventing indefinite accumulation.
+
+Cleanup is best-effort: database cleanup errors do not change the rate-limit decision or block a login request. The auth runtime role therefore needs DELETE on only `auth_rate_limits` and `auth_oauth_transactions`; it receives no DELETE access to users, memberships, sessions, owner authorization, or audit records.
+
+This cleanup is not active in Neon until migration 010 is explicitly approved and applied. No scheduled job or migration is created by this document.
+
 ## RLS test caveat
 
 The current application uses transaction-local `app.current_tenant_id` and legacy `app.tenant_id` settings. The business role must remain NOBYPASSRLS and must not own tenant tables. The fixed `app.role` value must not be derived from a tenant membership role. A passing unit test cannot replace the database-level negative tests above.

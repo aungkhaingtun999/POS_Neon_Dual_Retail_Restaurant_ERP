@@ -30,7 +30,7 @@ GRANT SELECT ON TABLE public.tenant_memberships TO pos_neon_auth;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.auth_sessions TO pos_neon_auth;
 GRANT INSERT ON TABLE public.auth_audit_events TO pos_neon_auth;
 GRANT SELECT, INSERT ON TABLE public.platform_owner_authorizations TO pos_neon_auth;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.auth_oauth_transactions TO pos_neon_auth;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_oauth_transactions TO pos_neon_auth;
 
 CREATE TABLE IF NOT EXISTS public.auth_rate_limits (
   bucket_key text PRIMARY KEY,
@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_expiry
   ON public.auth_rate_limits(expires_at);
 
 REVOKE ALL PRIVILEGES ON TABLE public.auth_rate_limits FROM PUBLIC, pos_neon_app;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.auth_rate_limits TO pos_neon_auth;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_rate_limits TO pos_neon_auth;
 
 REVOKE ALL PRIVILEGES ON SEQUENCE public.auth_audit_events_id_seq FROM PUBLIC, pos_neon_app;
 GRANT USAGE, SELECT ON SEQUENCE public.auth_audit_events_id_seq TO pos_neon_auth;

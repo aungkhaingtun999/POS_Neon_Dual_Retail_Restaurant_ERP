@@ -2,6 +2,45 @@ import type { RequestHandler } from 'express';
 import { getAuthPool } from '../db.ts';
 import { createRateLimitBucketKey } from './rateLimitKey.ts';
 
+let cleanupCounter = 0;
+
+/**
+ * Opportunistically prune expired authentication records in bounded batches.
+ * Cleanup is best-effort and never delays or changes the limiter decision.
+ */
+function scheduleExpiredAuthRecordCleanup(): void {
+  cleanupCounter += 1;
+  if (cleanupCounter % 100 !== 0) return;
+
+  void getAuthPool().query(
+    `WITH expired_limits AS (
+       SELECT bucket_key
+         FROM public.auth_rate_limits
+        WHERE expires_at <= now()
+        ORDER BY expires_at
+        LIMIT 500
+     ), deleted_limits AS (
+       DELETE FROM public.auth_rate_limits AS limits
+        USING expired_limits
+        WHERE limits.bucket_key = expired_limits.bucket_key
+       RETURNING 1
+     ), expired_oauth AS (
+       SELECT state_hash
+         FROM public.auth_oauth_transactions
+        WHERE expires_at <= now() - interval '1 day'
+        ORDER BY expires_at
+        LIMIT 500
+     ), deleted_oauth AS (
+       DELETE FROM public.auth_oauth_transactions AS oauth
+        USING expired_oauth
+        WHERE oauth.state_hash = expired_oauth.state_hash
+       RETURNING 1
+     )
+     SELECT (SELECT count(*) FROM deleted_limits) AS rate_limit_rows_deleted,
+            (SELECT count(*) FROM deleted_oauth) AS oauth_rows_deleted`,
+  ).catch(() => undefined);
+}
+
 /**
  * Shared PostgreSQL fixed-window limiter. The upsert is atomic across app
  * instances; only a keyed HMAC of the client address is persisted.
@@ -36,6 +75,7 @@ export function createAuthRateLimiter(
          RETURNING request_count,window_started_at,(request_count <= $2) AS within_limit`,
         [bucketKey, limit, windowSeconds],
       );
+      scheduleExpiredAuthRecordCleanup();
       const row = result.rows[0];
       if (!row.within_limit) {
         const resetAt = new Date(row.window_started_at).getTime() + windowSeconds * 1000;

@@ -95,7 +95,7 @@ export async function completeRetailCheckout(
       [verifiedTenantId, input.idempotencyKey],
     );
     const existing = await client.query(
-      `SELECT id, invoice_no, customer_id, location_id, currency,
+      `SELECT id, invoice_no, customer_id, location_id, warehouse_id, currency,
               subtotal::text, discount_total::text, grand_total::text
          FROM public.sales
         WHERE tenant_id = $1 AND idempotency_key = $2
@@ -129,6 +129,7 @@ export async function completeRetailCheckout(
       const same = row.invoice_no === input.invoiceNo
         && row.customer_id === (input.customerId ?? null)
         && row.location_id === (input.locationId ?? null)
+        && row.warehouse_id === input.warehouseId
         && String(row.currency).trim() === (input.currency ?? 'MMK')
         && Number(row.subtotal).toFixed(2) === money(subtotal,'subtotal').toFixed(2)
         && Number(row.discount_total).toFixed(2) === money(discountTotal,'discount total').toFixed(2)
@@ -216,8 +217,8 @@ export async function completeRetailCheckout(
     }
 
     await client.query(
-      'INSERT INTO public.sales (id, tenant_id, location_id, invoice_no, customer_id, order_type, status, subtotal, discount_total, grand_total, paid_total, currency, idempotency_key, cashier_id, cashier_name) VALUES ($1,$2,$3,$4,$5,\'retail\',\'completed\',$6,$7,$8,$9,$10,$11,$12,$13)',
-      [saleId, verifiedTenantId, input.locationId ?? null, input.invoiceNo, input.customerId ?? null, money(subtotal, 'subtotal'), discountTotal, grandTotal, paidTotal, input.currency ?? 'MMK', input.idempotencyKey, input.cashierId ?? null, input.cashierName ?? null],
+      'INSERT INTO public.sales (id, tenant_id, location_id, warehouse_id, invoice_no, customer_id, order_type, status, subtotal, discount_total, grand_total, paid_total, currency, idempotency_key, cashier_id, cashier_name) VALUES ($1,$2,$3,$4,$5,$6,\'retail\',\'completed\',$7,$8,$9,$10,$11,$12,$13,$14)',
+      [saleId, verifiedTenantId, input.locationId ?? null, input.warehouseId, input.invoiceNo, input.customerId ?? null, money(subtotal, 'subtotal'), discountTotal, grandTotal, paidTotal, input.currency ?? 'MMK', input.idempotencyKey, input.cashierId ?? null, input.cashierName ?? null],
     );
 
     for (const line of saleItems) {

@@ -1,0 +1,72 @@
+import { Router } from 'express';
+import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './auth/middleware.ts';
+import { listRetailProducts } from './retailCatalogService.ts';
+import { completeRetailCheckout, type RetailCheckoutInput } from './retailCheckoutService.ts';
+
+export const retailRouter = Router();
+
+retailRouter.use(requireSession, requireTenantAccess);
+
+retailRouter.get('/products', async (req, res) => {
+  const tenant = (req as AuthenticatedRequest).tenantAccess;
+  if (!tenant) {
+    res.status(403).json({ error: 'Tenant access is required.' });
+    return;
+  }
+  const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 100;
+  const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : '';
+  try {
+    const products = await listRetailProducts(tenant.tenantId, { search, activeOnly: true, limit });
+    res.json({ products });
+  } catch {
+    res.status(503).json({ error: 'Retail catalog is temporarily unavailable.' });
+  }
+});
+
+retailRouter.post('/checkout', async (req, res) => {
+  const auth = (req as AuthenticatedRequest).auth;
+  const tenant = (req as AuthenticatedRequest).tenantAccess;
+  if (!auth || !tenant) {
+    res.status(403).json({ error: 'Tenant access is required.' });
+    return;
+  }
+  const body = req.body as Partial<RetailCheckoutInput> | undefined;
+  if (!body || !Array.isArray(body.lines) || !Array.isArray(body.payments)) {
+    res.status(400).json({ error: 'Checkout lines and payments are required.' });
+    return;
+  }
+  if (body.lines.length < 1 || body.lines.length > 100 || body.payments.length < 1 || body.payments.length > 10) {
+    res.status(400).json({ error: 'Checkout item or payment count is outside the allowed range.' });
+    return;
+  }
+  try {
+    const result = await completeRetailCheckout(tenant.tenantId, {
+      invoiceNo: String(body.invoiceNo ?? ''),
+      idempotencyKey: String(body.idempotencyKey ?? ''),
+      currency: body.currency === 'USD' || body.currency === 'THB' ? body.currency : 'MMK',
+      locationId: body.locationId ?? null,
+      warehouseId: String(body.warehouseId ?? ''),
+      customerId: body.customerId ?? null,
+      // Actor identity is always taken from the verified server session.
+      cashierId: auth.userId,
+      cashierName: auth.email,
+      lines: body.lines.map((line) => ({
+        productId: String(line.productId ?? ''),
+        quantity: Number(line.quantity),
+        unitPrice: Number(line.unitPrice),
+        discountAmount: Number(line.discountAmount ?? 0),
+      })),
+      payments: body.payments.map((payment) => ({
+        method: String(payment.method ?? ''),
+        amount: Number(payment.amount),
+        reference: payment.reference ?? null,
+      })),
+    });
+    res.status(result.replayed ? 200 : 201).json(result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Checkout failed.';
+    const clientError = /required|invalid|exceeds|equal|unavailable|changed|insufficient|outside|found/i.test(message);
+    res.status(clientError ? 400 : 409).json({ error: message });
+  }
+});

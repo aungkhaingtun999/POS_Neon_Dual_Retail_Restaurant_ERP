@@ -50,3 +50,13 @@ The current middleware permits only active paid subscriptions within their curre
 ## Release status
 
 Google OAuth and tenant middleware are implemented in code but are not yet production-ready. Do not claim end-to-end Google Login, App Owner administration, OAuth CSRF/rate limiting, RLS isolation, or subscription security as fully verified until the outstanding configuration and integration tests pass.
+
+## Separate authentication database identity
+
+- Business operations use DATABASE_URL with pos_neon_app.
+- OAuth, auth sessions, App Owner authorization, and membership lookup use AUTH_DATABASE_URL with pos_neon_auth. The auth pool never falls back to DATABASE_URL.
+- pos_neon_app must have no privileges on authentication tables. pos_neon_auth receives only the table operations needed by the authentication code and no business-table access.
+- Production startup verifies the connected role names, NOSUPERUSER/NOBYPASSRLS/NOCREATEROLE/NOINHERIT flags, no public table ownership, and expected/forbidden SELECT privileges.
+- OAuth start/callback use shared PostgreSQL fixed-window rate limits. Client IPs are stored only as HMAC-derived bucket identifiers. Configure AUTH_RATE_LIMIT_HMAC_KEY with a high-entropy secret and TRUST_PROXY_HOPS for the actual proxy chain.
+- State-changing API requests require an exact Origin match with APP_ORIGIN. Production startup fails closed when APP_ORIGIN is absent.
+- Migration 010 defines the auth role and rate-limit storage but is not applied. The separate credential must be provisioned out-of-band. No live role isolation, OAuth CSRF, or rate-limit integration test has been completed yet.

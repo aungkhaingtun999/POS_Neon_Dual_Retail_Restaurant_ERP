@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { withTenantTransaction } from './db.ts';
 import { roundMoneyHalfUp } from './money.ts';
 import { validateStockQuantity } from './quantity.ts';
+import { normalizePaymentMethod } from './paymentValidation.ts';
 
 export interface RetailCheckoutLine {
   productId: string;
@@ -73,7 +74,7 @@ export async function completeRetailCheckout(
   const discountTotal = normalized.reduce((sum, line) => sum + line.discountAmount, 0);
   const grandTotal = money(subtotal - discountTotal, 'grand total');
   const payments = input.payments.map((p) => ({
-    method: String(p.method ?? '').trim(),
+    method: normalizePaymentMethod(p.method),
     amount: money(p.amount, 'payment amount'),
     reference: p.reference ?? null,
   }));

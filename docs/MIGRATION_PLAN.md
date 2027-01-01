@@ -1,0 +1,59 @@
+# Firebase-to-Neon Migration Plan
+
+## Scope and isolation
+
+- Source repository: `aungkhaingtun999/POS_Firebase_Backup` (read-only for this migration).
+- Target repository: `aungkhaingtun999/POS_Neon_Dual_Retail_Restaurant_ERP`.
+- Target branch: `feat/neon-pos-ui-migration-20270101`.
+- Database: Neon PostgreSQL, database `pos_firebase_backup`.
+- Do not add Firebase SDK, Firebase configuration, Firestore calls, Firebase credentials, or production customer data to the target.
+- Keep the existing target landing page and working Neon health endpoint until replacement screens are connected to verified backend APIs.
+
+## Verified starting point
+
+- Target React/Vite/Express app installs, type-checks, builds, and starts locally on Windows.
+- Local `.env` is loaded without exposing the connection string.
+- A direct read-only PostgreSQL query succeeded against Neon as role `pos_backup_owner`.
+- `GET /api/health/db` returned `ok: true`, `connected: true`, `schemaReady: true`, and an empty `missingTables` list.
+- This proves the connection and required-table health check; it does not prove that the full POS workflows have been migrated.
+
+## Source application areas identified
+
+- Main workspace and navigation: `src/App.tsx`, `src/main.tsx`.
+- Retail checkout UI: `src/views/PosView.tsx`.
+- Restaurant ordering UI: `src/components/restaurant/PosRestaurantMode.tsx`, `OrderCheckoutModal.tsx`.
+- Shared domain types: `src/types/erp.ts`.
+- Retail persistence/business rules: `src/services/erpService.ts`.
+- Restaurant persistence/business rules: `src/services/restaurantService.ts`.
+- Shared styling: `src/index.css`.
+- The source UI and services have direct Firebase Auth/Firestore dependencies. They must not be copied into the target as-is.
+
+## Migration sequence
+
+1. **Inventory and contract mapping**
+   - Map source domain types, screens, operations, and data dependencies to target PostgreSQL tables and server services.
+   - Separate pure business logic from Firestore persistence.
+   - Identify missing schema fields and indexes before implementing endpoints.
+2. **Authentication and tenant boundary**
+   - Define a server-verified identity/session contract and tenant resolution.
+   - Keep tenant IDs out of trusted client authority.
+   - Enforce tenant context and RLS in database transactions.
+3. **Retail vertical slice**
+   - Port product/catalog read and search.
+   - Port cart pricing, tax/discount calculation, checkout, payment recording, and FIFO stock consumption.
+   - Expose authenticated APIs and connect the Retail UI.
+4. **Restaurant vertical slice**
+   - Port table state, order lifecycle, kitchen queue, recipe/ingredient deductions, and settlement.
+   - Connect Restaurant POS and Kitchen Display UI.
+5. **Remaining ERP modules**
+   - Purchasing, stock transfers, refunds, reports, accounting, SaaS administration, and exports.
+6. **Verification**
+   - Use synthetic tenants and test sales only.
+   - Test cross-tenant isolation, idempotent checkout, FIFO correctness, refunds, restaurant settlement, and concurrent stock guards.
+   - Run lint, build, and focused tests after each vertical slice.
+
+## Current limitations / next implementation target
+
+- The target currently contains a landing/control-center UI and backend foundation services; it is not yet the full POS.
+- The source `PosView.tsx` and `erpService.ts` are large and depend on many Firebase-specific modules. A wholesale copy would break the target and violate the Neon-only architecture.
+- Next implementation should be a dependency-aware Retail catalog vertical slice: inspect target schema and existing `retailCatalogService`, map source product/category fields, then add authenticated API contracts and a small real catalog screen. Do not expose tenant-scoped database operations publicly before server-side authentication/authorization is in place.

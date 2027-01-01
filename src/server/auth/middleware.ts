@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { pool, withTenantTransaction } from '../db.ts';
+import { getAuthPool, withTenantTransaction } from '../db.ts';
 import { hashToken } from './security.ts';
 
 const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Host-pos_session' : 'pos_session';
@@ -28,7 +28,7 @@ export async function requireSession(req: AuthenticatedRequest, res: Response, n
   }
   try {
     const tokenHash = hashToken(raw);
-    const result = await pool.query(
+    const result = await getAuthPool().query(
       `SELECT u.id AS user_id,u.google_sub,u.email,
               EXISTS(SELECT 1 FROM public.platform_owner_authorizations po
                      WHERE po.user_id=u.id AND po.status='active') AS is_platform_owner
@@ -49,7 +49,7 @@ export async function requireSession(req: AuthenticatedRequest, res: Response, n
       email: row.email,
       isPlatformOwner: row.is_platform_owner,
     };
-    await pool.query(
+    await getAuthPool().query(
       'UPDATE public.auth_sessions SET last_seen_at=now() WHERE session_token_hash=$1 AND revoked_at IS NULL',
       [tokenHash],
     );
@@ -67,7 +67,7 @@ export async function requireTenantAccess(req: AuthenticatedRequest, res: Respon
   try {
     // Membership is the source of tenant authority. Do not join RLS-protected
     // tenant/subscription tables before setting the verified tenant GUCs.
-    const memberships = await pool.query(
+    const memberships = await getAuthPool().query(
       `SELECT tenant_id, role
          FROM public.tenant_memberships
         WHERE user_id=$1 AND status='active'

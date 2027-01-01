@@ -49,6 +49,15 @@ Use direct Google OAuth 2.0 / OpenID Connect as the primary identity provider. D
 
 The current middleware permits only active paid subscriptions within their current period, active trial windows, or active grace windows. No client-side trial creation route is provided. Policy values and grace duration still require business-owner review and end-to-end verification.
 
+
+## Authorization revocation consistency — open security item
+
+The current Express routers do not expose tenant-membership grant, approval, suspension, or revocation administration endpoints. The OAuth callback only reads existing active memberships; it does not mutate membership state. App Owner administration endpoints are also not implemented.
+
+This does **not** eliminate the cross-database authorization race. A membership/session authorization may change in the Auth database after middleware validates it and before a later Business database transaction commits. Rechecking in middleware alone cannot close that interval. Tenant lifecycle and subscription checks are also currently performed before the later route-specific business transaction.
+
+See [Authorization Revocation Consistency](./AUTHORIZATION_REVOCATION_CONSISTENCY.md) for the documented gap, candidate architectures, required concurrency contract, and synthetic test plan. Until an architecture is implemented and concurrency-tested across every relevant mutation path, do not claim strict immediate revocation or race-free authorization.
+
 ## Release status
 
 Google OAuth and tenant middleware are implemented in code but are not yet production-ready. Do not claim end-to-end Google Login, App Owner administration, OAuth CSRF/rate limiting, RLS isolation, or subscription security as fully verified until the outstanding configuration and integration tests pass.

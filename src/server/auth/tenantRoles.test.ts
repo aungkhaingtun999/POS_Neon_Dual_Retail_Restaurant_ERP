@@ -1,8 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isTenantRoleAllowed, type TenantRole } from './tenantRoles.ts';
+import { isKnownTenantRole, isTenantRoleAllowed, type TenantRole } from './tenantRoles.ts';
 
 const roles: TenantRole[] = ['owner', 'manager', 'cashier', 'kitchen', 'viewer'];
+
+test('known tenant role validation rejects unsupported and malformed database values', () => {
+  for (const role of roles) assert.equal(isKnownTenantRole(role), true);
+  for (const role of ['platform_admin', 'billing_worker', 'OWNER', '', 'unknown']) {
+    assert.equal(isKnownTenantRole(role), false);
+  }
+  assert.equal(isKnownTenantRole(undefined), false);
+  assert.equal(isKnownTenantRole(null), false);
+});
 
 test('tenant role checks allow only explicitly listed roles', () => {
   for (const role of roles) {

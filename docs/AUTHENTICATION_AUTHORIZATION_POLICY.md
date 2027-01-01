@@ -2,52 +2,51 @@
 
 ## Decision
 
-Use direct Google OAuth 2.0 / OpenID Connect as the primary identity provider. Do not use Firebase Authentication or Firestore in this edition. Do not offer email/password registration in the initial release.
+Use direct Google OAuth 2.0 / OpenID Connect as the primary identity provider. Do not use Firebase Authentication or Firestore. Do not offer email/password registration in the initial release.
 
-## Three independent gates
+## Three independent authorization gates
 
-1. **Identity** — Backend validates Google's ID token: signature, issuer, audience (configured client ID), expiry, nonce/state flow, and `email_verified === true`. Use Google's immutable `sub` as the identity key. Email is a contact/notification attribute, not the primary identity.
-2. **Authorization** — A verified identity receives no POS access by default. Backend resolves an active tenant membership and role from PostgreSQL. New membership and tenant creation remain pending until App Owner approval. Never trust tenant_id, role, owner flags, or subscription claims supplied by the browser.
-3. **Subscription** — After identity and membership pass, backend checks tenant status, subscription status, plan, period end, trial/grace rules, and feature entitlements. Expired, suspended, deleted, or unapproved tenants are denied server-side.
+1. **Google identity** — Google ID token verification uses the configured audience through Google's `verifyIdToken` library. The callback also verifies the OAuth state cookie, a live single-use state transaction, nonce hash, and `email_verified === true`. Google immutable `sub` is the identity key.
+2. **Tenant authorization** — A verified identity receives no tenant POS access without an active server-side membership. Membership is read from PostgreSQL; browser-supplied tenant IDs, roles, owner flags, and subscription claims are not trusted. If a user has multiple active tenant memberships, the current middleware denies access until an explicit server-validated tenant selection flow exists.
+3. **Subscription entitlement** — Protected tenant APIs re-check tenant lifecycle and current subscription/trial/grace dates server-side. Suspended, deleted, expired, unpaid, or otherwise unentitled tenants are denied.
 
-## App Owner bootstrap
+## Current implementation status
 
-- The first App Owner must be identified by an explicitly configured, immutable Google `sub` value in the server environment (for example, `PLATFORM_OWNER_GOOGLE_SUBS`), not by an email address, browser flag, or self-service signup.
-- A matching Google identity may receive the App Owner authorization only through a controlled server-side bootstrap procedure after Google token validation. The bootstrap must be auditable and must never grant tenant membership automatically.
-- All later App Owner grants, suspensions, and revocations must be performed by an already-authorized App Owner through an audited server-side operation.
-- If no bootstrap subject is configured, no user is an App Owner. Do not silently promote the first person who logs in.
-- Migration `007_platform_owner_oauth_bootstrap.sql` adds the App Owner authorization ledger and short-lived, single-use OAuth transaction records. It is not applied automatically.
+- OAuth start/callback, state cookie, hashed single-use state transaction, nonce verification, Google ID-token verification, and verified-email check are implemented in `src/server/auth/router.ts`.
+- Opaque 256-bit application sessions are issued; only SHA-256 token hashes are stored. Session cookies are HttpOnly, SameSite=Lax, and Secure in production.
+- `requireSession` checks user status, session expiry, and revocation on protected requests.
+- `requireTenantAccess` resolves the active membership from the verified user, then checks tenant lifecycle and subscription/trial/grace entitlement inside a tenant transaction.
+- Logout revokes the session server-side.
+- These code paths have unit coverage for token generation, token hashing, cookie flags, and cookie clearing. They do not yet have end-to-end OAuth, live database, or cross-tenant integration coverage.
 
-## Session requirements
+## App Owner bootstrap and administration
 
-- Exchange a validated Google ID token for an opaque random application session.
-- Store only a cryptographic hash of the session token in `auth_sessions`.
-- Deliver the raw session token only in a Secure, HttpOnly, SameSite=Lax (or stricter) cookie; never localStorage.
-- Enforce expiry, revocation, rotation, CSRF protection for state-changing requests, and rate limits.
-- Re-check user status, membership, tenant status and subscription on protected requests (or use a short, explicitly bounded authorization cache).
+- The initial App Owner is identified only by an explicitly configured immutable Google `sub` in the server environment (`PLATFORM_OWNER_GOOGLE_SUBS`).
+- The OAuth callback can create the initial App Owner authorization ledger entry for a configured subject after Google token verification.
+- The App Owner administration UI/API for later grants, suspensions, and revocations is not implemented. Do not treat tenant membership as App Owner authority.
+- No configured OAuth credentials or owner subject values are committed to the repository. End-to-end login and owner bootstrap remain unverified.
+
+## Session and request protections
+
+- Session token: opaque random token; only its hash is stored.
+- Cookie: HttpOnly, host-only, SameSite=Lax; Secure in production.
+- Expiry and revocation are checked server-side.
+- **Remaining:** explicit Origin-based CSRF protection for state-changing endpoints and rate limiting for OAuth start/callback and sign-in attempts. SameSite=Lax alone does not complete the CSRF/rate-limit requirement.
 - Never log OAuth tokens, cookies, secrets, or full IP addresses.
 
-## Tenant isolation
+## Tenant isolation and database role
 
-- Tenant context must be derived from the verified session and active membership, never from a client-supplied tenant ID.
-- All tenant-scoped SQL must run inside a transaction that sets `app.current_tenant_id` locally.
-- Keep RLS enabled and forced. The database connection role used by the app must not bypass RLS.
-- Membership revocation, tenant suspension/deletion, and session revocation must take effect on the next protected request.
+- Tenant identity is derived from the verified session and active membership, never from client input.
+- `withTenantTransaction` sets `app.current_tenant_id` and legacy `app.tenant_id` transaction-locally. It sets `app.role` to the fixed non-privileged `tenant_member` value.
+- The Express runtime must use a NOSUPERUSER / NOBYPASSRLS / non-owner role. The existing `pos_backup_owner` role has BYPASSRLS and must never be used by Express.
+- Migration 008 provisions `pos_neon_app`, but migrations 006–009 are not applied and the restricted runtime credential has not been configured or verified.
+- Auth tables created by migrations 006–007 do not currently have RLS. Migration 008's broad table grants therefore need further least-privilege review before production.
+- Cross-tenant negative tests using the restricted runtime role remain outstanding.
 
 ## Subscription gate
 
-Access is granted only when tenant status and subscription policy permit it. Trial and grace periods must be explicit server-side rules; no client-created trial/license records. Subscription status and entitlements must be read from PostgreSQL.
+The current middleware permits only active paid subscriptions within their current period, active trial windows, or active grace windows. No client-side trial creation route is provided. Policy values and grace duration still require business-owner review and end-to-end verification.
 
-## Initial schema foundation
+## Release status
 
-Migration `006_google_oauth_identity_authorization.sql` introduces:
-- `app_users`: immutable Google subject mapping and verified email.
-- `tenant_memberships`: pending/active role grants with approver audit fields.
-- `auth_sessions`: hashed opaque sessions with expiry and revocation.
-- `auth_audit_events`: security event trail without secrets.
-
-This migration is additive and is not automatically applied to Neon. Review and test it before execution.
-
-## Explicitly not implemented yet
-
-Google OAuth callback, token verification, cookie session issuance, App Owner approval UI/API, subscription gate middleware, and login UI. Do not claim Google Login is working until these are implemented and tested end-to-end.
+Google OAuth and tenant middleware are implemented in code but are not yet production-ready. Do not claim end-to-end Google Login, App Owner administration, OAuth CSRF/rate limiting, RLS isolation, or subscription security as fully verified until the outstanding configuration and integration tests pass.

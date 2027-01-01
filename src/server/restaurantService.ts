@@ -130,10 +130,14 @@ export async function transitionKitchenItem(
     );
     if (!locator.rows[0]) throw new Error('Kitchen item was not found.');
     // Serialize all KDS item transitions for the same order before aggregation.
-    await client.query(
-      'SELECT id FROM public.kitchen_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
+    const parent = await client.query(
+      'SELECT id, paid_status FROM public.kitchen_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
       [verifiedTenantId, locator.rows[0].order_id],
     );
+    if (!parent.rows[0]) throw new Error('Restaurant order was not found.');
+    if (parent.rows[0].paid_status === 'paid' || parent.rows[0].paid_status === 'voided') {
+      throw new Error('A settled or voided restaurant order cannot be changed in the kitchen queue.');
+    }
     const found = await client.query(
       'SELECT id, order_id, status FROM public.kitchen_order_items WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
       [verifiedTenantId, itemId],

@@ -96,3 +96,13 @@
 - These changes are committed on the feature branch only. They have not been type-checked or exercised against Neon in this turn. GitHub Actions did not return a workflow run for the latest commit; no CI PASS is claimed.
 - Known limitation: the current sales schema does not persist the checkout warehouse as a sale-level field. A retry with an identical sale/payment payload but a different warehouse cannot be fully fingerprint-compared for non-stock-tracked items. A future additive schema change should persist an immutable request fingerprint and warehouse ID before production use.
 - Do not apply migrations 006–008 or run settlement against real customer orders until the runtime role, OAuth, RLS and synthetic end-to-end tests are verified.
+
+
+### FIFO and checkout hardening follow-up
+
+- Quantity precision validation now checks the canonical decimal representation rather than multiplying a JavaScript number by 1,000; this avoids rejecting valid three-decimal quantities due to binary floating-point representation.
+- Retail and Restaurant recipe FIFO paths now compare the exact PostgreSQL numeric inventory-balance quantity with the sum of remaining FIFO batch quantities while the relevant batch rows and balance row are locked. Missing or divergent balance/batch ledgers abort the transaction before deduction.
+- Retail and Restaurant settlement normalize and allow only the supported manual methods: cash, KPay, Wave Money and other. This is payment-record validation only; no live payment gateway is integrated.
+- Restaurant settlement validates that the selected warehouse is active and belongs to the verified tenant.
+- Additive migration 009 has been prepared to persist the sale-level warehouse ID with a tenant-safe composite foreign key. It is not applied. Both checkout paths compare the selected warehouse on idempotency replay and persist it on new sales.
+- CI run #107 exposed an escaping defect in the new quantity test; the regex was corrected in commit 123d12a. The corrected commit's CI is being verified separately. No CI PASS is claimed for later commits until their exact HEAD checks complete.

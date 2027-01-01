@@ -65,7 +65,7 @@ export async function settleRestaurantOrder(
 
     const idempotencyKey = `restaurant-order:${order.id}`;
     const existing = await client.query(
-      'SELECT id, invoice_no, grand_total::text, currency FROM public.sales WHERE tenant_id = $1 AND idempotency_key = $2 FOR UPDATE',
+      'SELECT id, invoice_no, grand_total::text, currency, warehouse_id FROM public.sales WHERE tenant_id = $1 AND idempotency_key = $2 FOR UPDATE',
       [verifiedTenantId, idempotencyKey],
     );
     if (existing.rows[0]) {
@@ -79,6 +79,7 @@ export async function settleRestaurantOrder(
       const storedPayments = savedPayments.rows.map(p => ({ method:p.method, amount:Number(p.amount).toFixed(2), reference:p.reference }))
         .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
       const same = row.invoice_no === input.invoiceNo
+        && row.warehouse_id === input.warehouseId
         && String(row.currency).trim() === (input.currency ?? 'MMK')
         && Number(row.grand_total).toFixed(2) === total.toFixed(2)
         && JSON.stringify(requestedPayments) === JSON.stringify(storedPayments);
@@ -106,8 +107,8 @@ export async function settleRestaurantOrder(
     }
 
     await client.query(
-      'INSERT INTO public.sales (id, tenant_id, location_id, invoice_no, order_type, status, subtotal, discount_total, tax_total, grand_total, paid_total, currency, idempotency_key, cashier_id, cashier_name) VALUES ($1,$2,$3,$4,$5,\'completed\',$6,$7,$8,$9,$10,$11,$12,$13,$14)',
-      [saleId, verifiedTenantId, order.location_id, input.invoiceNo, order.order_type, subtotal, discount, tax, total, paid, input.currency ?? 'MMK', idempotencyKey, input.cashierId ?? null, input.cashierName ?? null],
+      'INSERT INTO public.sales (id, tenant_id, location_id, warehouse_id, invoice_no, order_type, status, subtotal, discount_total, tax_total, grand_total, paid_total, currency, idempotency_key, cashier_id, cashier_name) VALUES ($1,$2,$3,$4,$5,$6,\'completed\',$7,$8,$9,$10,$11,$12,$13,$14,$15)',
+      [saleId, verifiedTenantId, order.location_id, input.warehouseId, input.invoiceNo, order.order_type, subtotal, discount, tax, total, paid, input.currency ?? 'MMK', idempotencyKey, input.cashierId ?? null, input.cashierName ?? null],
     );
 
     for (const item of items.rows) {

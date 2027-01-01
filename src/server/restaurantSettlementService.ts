@@ -45,6 +45,17 @@ export async function settleRestaurantOrder(
     const order = orderResult.rows[0];
     if (!order) throw new Error('Restaurant order was not found.');
 
+    const items = await client.query(
+      'SELECT id, product_id, product_name, qty, unit_price FROM public.kitchen_order_items WHERE tenant_id = $1 AND order_id = $2 AND status <> \'cancelled\' ORDER BY id FOR UPDATE',
+      [verifiedTenantId, order.id],
+    );
+    if (!items.rows.length) throw new Error('Restaurant order has no billable items.');
+    const subtotal = money(items.rows.reduce((sum, item) => sum + Number(item.qty) * Number(item.unit_price), 0));
+    const discount = money(Number(order.discount_amount ?? 0));
+    const serviceCharge = money(Number(order.service_charge ?? 0));
+    const tax = money(Number(order.tax_amount ?? 0));
+    const total = money(Math.max(0, subtotal - discount + serviceCharge + tax));
+
     const idempotencyKey = `restaurant-order:${order.id}`;
     const existing = await client.query(
       'SELECT id, invoice_no, grand_total::text, currency FROM public.sales WHERE tenant_id = $1 AND idempotency_key = $2 FOR UPDATE',
@@ -62,7 +73,7 @@ export async function settleRestaurantOrder(
         .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
       const same = row.invoice_no === input.invoiceNo
         && String(row.currency).trim() === (input.currency ?? 'MMK')
-        && Number(row.grand_total).toFixed(2) === money(Number(order.total)).toFixed(2)
+        && Number(row.grand_total).toFixed(2) === total.toFixed(2)
         && JSON.stringify(requestedPayments) === JSON.stringify(storedPayments);
       if (!same) throw new Error('Restaurant order was already settled with a different payment payload.');
       return { saleId: row.id, invoiceNo: row.invoice_no, total: row.grand_total, replayed: true };
@@ -70,16 +81,6 @@ export async function settleRestaurantOrder(
     if (order.paid_status === 'paid' || order.paid_status === 'voided') throw new Error('Restaurant order is already settled or voided.');
     if (order.status === 'cancelled') throw new Error('Cancelled restaurant order cannot be settled.');
 
-    const items = await client.query(
-      'SELECT id, product_id, product_name, qty, unit_price FROM public.kitchen_order_items WHERE tenant_id = $1 AND order_id = $2 AND status <> \'cancelled\' ORDER BY id FOR UPDATE',
-      [verifiedTenantId, order.id],
-    );
-    if (!items.rows.length) throw new Error('Restaurant order has no billable items.');
-    const subtotal = money(items.rows.reduce((sum, item) => sum + Number(item.qty) * Number(item.unit_price), 0));
-    const discount = money(Number(order.discount_amount ?? 0));
-    const serviceCharge = money(Number(order.service_charge ?? 0));
-    const tax = money(Number(order.tax_amount ?? 0));
-    const total = money(Math.max(0, subtotal - discount + serviceCharge + tax));
     const paid = money(payments.reduce((sum, payment) => sum + payment.amount, 0));
     if (paid !== total) throw new Error('Payment total must exactly match the current billable order total.');
 

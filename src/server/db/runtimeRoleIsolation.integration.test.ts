@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import { acquireUserAuthorizationLock, authorizationLockKey } from '../auth/authorizationLock.ts';
 
 const enabled = process.env.NEON_RLS_INTEGRATION_TEST === '1';
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -48,6 +49,44 @@ test('Neon runtime role and tenant isolation (explicit synthetic staging opt-in 
           assert.equal(row[flag], false, `${expected} must not have ${flag}`);
         }
         assert.equal(row.rolcanlogin, true);
+      }
+    });
+
+    await t.test('business runtime has only the required transaction advisory-lock privilege', async () => {
+      const result = await business.query(
+        "SELECT has_function_privilege(current_user,'pg_catalog.pg_advisory_xact_lock(bigint)','EXECUTE') AS can_lock",
+      );
+      assert.equal(result.rows[0].can_lock, true, 'business runtime must be able to acquire the transaction-scoped user lock');
+    });
+
+    await t.test('per-user transaction advisory lock serializes concurrent business operations', async () => {
+      const syntheticUserId = `neon-race-test:${tenantA}`;
+      const lockKey = authorizationLockKey(syntheticUserId);
+      const first = await business.connect();
+      const second = await business.connect();
+      try {
+        await first.query('BEGIN');
+        await acquireUserAuthorizationLock(first, syntheticUserId);
+        await second.query('BEGIN');
+        const blocked = await second.query(
+          'SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired',
+          [lockKey],
+        );
+        assert.equal(blocked.rows[0].acquired, false, 'second transaction must not acquire a lock already held for the same user');
+        await first.query('COMMIT');
+        const acquired = await second.query(
+          'SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired',
+          [lockKey],
+        );
+        assert.equal(acquired.rows[0].acquired, true, 'second transaction can acquire the lock after first commit');
+        await second.query('ROLLBACK');
+      } catch (error) {
+        await first.query('ROLLBACK').catch(() => undefined);
+        await second.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        first.release();
+        second.release();
       }
     });
 

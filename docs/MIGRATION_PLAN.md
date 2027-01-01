@@ -57,3 +57,13 @@
 - The target currently contains a landing/control-center UI and backend foundation services; it is not yet the full POS.
 - The source `PosView.tsx` and `erpService.ts` are large and depend on many Firebase-specific modules. A wholesale copy would break the target and violate the Neon-only architecture.
 - Next implementation should be a dependency-aware Retail catalog vertical slice: inspect target schema and existing `retailCatalogService`, map source product/category fields, then add authenticated API contracts and a small real catalog screen. Do not expose tenant-scoped database operations publicly before server-side authentication/authorization is in place.
+
+## Progress update — 2027-01-01
+
+- Added authenticated Retail API routes for product search and atomic checkout.
+- Added authenticated Restaurant API routes for table listing/state, order creation, KDS queue/item transitions, settlement, recipe maintenance and ingredient estimates.
+- Retail and Restaurant routes derive tenant identity from the verified session and tenant authorization middleware; cashier identity is server-derived.
+- Retail checkout now validates that the selected warehouse is active and belongs to the verified tenant.
+- OAuth callback no longer joins the RLS-protected tenants table before a tenant GUC is set. Tenant lifecycle/subscription validation remains in the tenant-access middleware.
+- These are backend API foundations. The React Retail/Restaurant screens are not yet connected, and no Neon migrations were applied.
+- CI workflow run results were not returned for the latest commits; build/test status remains unverified.

@@ -52,12 +52,12 @@ export async function createRestaurantOrder(
     let table: any = null;
     if (input.tableId) {
       const result = await client.query(
-        'SELECT id, status FROM public.restaurant_tables WHERE tenant_id = $1 AND id = $2 AND is_active = true FOR UPDATE',
+        'SELECT id, status, active_order_id FROM public.restaurant_tables WHERE tenant_id = $1 AND id = $2 AND is_active = true FOR UPDATE',
         [verifiedTenantId, input.tableId],
       );
       table = result.rows[0];
       if (!table) throw new Error('Restaurant table was not found.');
-      if (table.status !== 'free' && table.status !== 'occupied') throw new Error('Restaurant table is not available.');
+      if (table.status !== 'free' || table.active_order_id) throw new Error('Restaurant table is already occupied or unavailable.');
     }
 
     const orderId = randomUUID();

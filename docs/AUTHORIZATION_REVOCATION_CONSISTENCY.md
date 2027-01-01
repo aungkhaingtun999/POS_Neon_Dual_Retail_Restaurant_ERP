@@ -118,3 +118,58 @@ Tenant suspension/deletion and subscription entitlement changes must update the 
 ### Decision status
 
 This is the preferred **prototype design**, not an implemented guarantee. Before changing service signatures or migration SQL, verify the advisory-lock privilege model for `pos_neon_app`, confirm all business transaction call sites, design the logout/revocation orchestration, and add deterministic two-pool concurrency tests. Do not apply any migration or run Neon writes without explicit approval.
+
+
+## Repository call-site inventory (reviewed at branch HEAD 3501c39)
+
+### Business transaction entry points
+
+The current tenant-only `withTenantTransaction(tenantId, work)` helper is called from:
+
+| File | Calls | Operations |
+| --- | ---: | --- |
+| `src/server/retailCatalogService.ts` | 1 | Retail product listing |
+| `src/server/retailCheckoutService.ts` | 1 | Retail checkout |
+| `src/server/restaurantService.ts` | 3 | Restaurant order and kitchen workflows |
+| `src/server/restaurantSettlementService.ts` | 1 | Restaurant settlement |
+| `src/server/restaurantTableService.ts` | 2 | Restaurant table listing and state update |
+| `src/server/restaurantRecipeService.ts` | 2 | Recipe save and consumption estimate |
+| `src/server/retailRouter.ts` | 1 | Warehouse listing |
+| `src/server/restaurantRouter.ts` | 2 | Menu listing and order summary |
+| **Total** | **13** | |
+
+All 13 call sites must be migrated or deliberately classified. It is not sufficient to protect checkout and settlement only: reads and state transitions must follow the same authorization contract if the requirement is that revoked members cannot continue using tenant data or workflows.
+
+### Existing authorization mutation inventory
+
+- `src/server/auth/router.ts` creates/updates the OAuth user, may bootstrap a configured platform-owner authorization, reads tenant membership, creates a session, and revokes the current session on logout.
+- `src/server/auth/middleware.ts` reads active tenant memberships and checks tenant lifecycle/subscription state.
+- No Express tenant-membership grant/approval/suspend/revoke endpoint or App Owner administration endpoint is currently registered.
+- The current logout path directly updates `auth_sessions` through the Auth pool. It must be redesigned to participate in the same lock protocol before the protocol can be considered complete.
+- Out-of-band database writers, future admin APIs, scheduled workers, and operational scripts are not proven to participate.
+
+### Role and session context blockers
+
+- `AuthenticatedRequest.auth` currently contains user ID, Google subject, email, and platform-owner flag, but not the session token hash. A protected business transaction therefore cannot independently revalidate the exact session without changing the request principal contract.
+- `requireTenantRoles` checks the role already loaded by middleware. A transaction-time membership revalidation must also enforce the action's required role; otherwise a role downgrade between middleware and transaction could still authorize a sensitive action.
+- Service entry points currently accept a tenant ID, not an authenticated principal. The tenant-only helper is therefore insufficient for the proposed lock-and-revalidate protocol.
+- The three router-level direct transaction calls must also receive the authenticated principal; changing service wrappers alone would leave gaps.
+
+### Database privilege and lock-key verification
+
+Migration 008 grants ordinary table privileges to `pos_neon_app` but does not explicitly grant advisory-lock function execution. PostgreSQL built-in function privileges and any project-specific revokes must be verified using the actual restricted runtime role on a dedicated test branch. Do not assume the lock call is available based only on source inspection.
+
+The prototype must use one documented, server-generated, namespaced lock-key derivation for both protected business transactions and all revocation writers. Hash collisions may cause unnecessary serialization but must never produce authorization bypass. Use transaction-scoped advisory locks only, and verify lock behavior with two independent pools.
+
+### Updated implementation decision
+
+Do not start a partial implementation that changes only checkout/settlement or only `withTenantTransaction`. The next safe implementation unit is a coordinated change covering:
+
+1. request principal/session hash propagation;
+2. transaction-time membership and action-role revalidation;
+3. the full 13-call-site migration;
+4. logout and every future/current authorization mutation path;
+5. tenant/subscription row-locking and database-time entitlement checks;
+6. two-pool concurrency tests and lock privilege verification.
+
+Until all six are covered, the advisory-lock protocol remains a proposal and the race remains open.

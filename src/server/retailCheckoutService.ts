@@ -145,7 +145,14 @@ export async function completeRetailCheckout(
     const saleId = randomUUID();
     const saleItems: Array<{ id: string; productId: string; productName: string; quantity: number; unitPrice: number; unitCost: number; discount: number; lineTotal: number }> = [];
 
-    for (const [lineIndex, line] of normalized.entries()) {
+    // Acquire product, batch and balance locks in stable product-id order.
+    // The cart order remains unchanged for totals and replay comparison above.
+    const stockLockLines = normalized
+      .map((line, originalIndex) => ({ line, originalIndex }))
+      .sort((a, b) => a.line.productId.localeCompare(b.line.productId) || a.originalIndex - b.originalIndex);
+
+    for (const [lineIndex, entry] of stockLockLines.entries()) {
+      const line = entry.line;
       const productResult = await client.query(
         'SELECT id, name, sale_price, track_stock, is_active FROM public.products WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
         [verifiedTenantId, line.productId],

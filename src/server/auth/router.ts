@@ -148,11 +148,12 @@ authRouter.get('/google/callback', async (req, res) => {
           [user.id],
         )
       : { rowCount: 0, rows: [] };
+    // Do not join the RLS-protected tenants table before a tenant GUC exists.
+    // Tenant lifecycle and subscription are revalidated in requireTenantAccess.
     const membership = await db.query(
-      `SELECT tm.tenant_id,tm.role,t.status AS tenant_status
-       FROM public.tenant_memberships tm
-       JOIN public.tenants t ON t.tenant_id=tm.tenant_id
-       WHERE tm.user_id=$1 AND tm.status='active' AND t.status::text NOT IN ('suspended','deleted','disabled')`,
+      `SELECT tenant_id,role
+         FROM public.tenant_memberships
+        WHERE user_id=$1 AND status='active'`,
       [user.id],
     );
     const ownerAuthorized = ownerResult.rowCount === 1 || ownerStatus.rowCount === 1;

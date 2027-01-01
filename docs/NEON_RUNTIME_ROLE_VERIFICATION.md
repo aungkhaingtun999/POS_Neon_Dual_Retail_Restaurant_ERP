@@ -26,7 +26,7 @@ The companion file `scripts/verify_runtime_role_privileges.sql` contains SELECT 
 - Auth/business table privilege separation.
 - Sequence privilege separation.
 - RLS enabled and FORCE RLS state on tenant-owned tables.
-- Required role-specific access, including read-only access to global `gl_accounts) for the business role.
+- Required role-specific access, including read-only access to global `gl_accounts` for the business role.
 
 Run it separately for each credential only after the preconditions are met:
 
@@ -39,8 +39,8 @@ Expected results:
 - Role identity matches the supplied expected role.
 - `rolsuper`, `rolbypassrls`, `rolcreaterole`, `rolcreatedb`, `rolreplication`, and `rolinherit` are false; `rolcanlogin` is true.
 - No public table ownership, no public schema CREATE privilege, and no membership in another role.
-- `pos_neon_app) has no privilege on auth tables or the auth audit sequence.
-- `pos_neon_auth) has no privilege on business tables or business sequences.
+- `pos_neon_app` has no privilege on auth tables or the auth audit sequence.
+- `pos_neon_auth` has no privilege on business tables or business sequences.
 - Every tenant-owned table reports both RLS enabled and FORCE RLS.
 - The required privilege check returns true for the role under test.
 
@@ -56,9 +56,9 @@ These are separate integration tests and are **not** part of the read-only catal
 | Tenant A read scope | `pos_neon_app`; transaction-local GUC set to A | Tenant A rows are visible; explicit query for tenant B returns zero rows. |
 | Tenant A cross-tenant write | `pos_neon_app`; GUC set to A; attempt synthetic row with tenant_id B | RLS rejects the write. Roll back the transaction. |
 | Tenant context cleanup | Reuse the same pooled connection after the prior transaction | No tenant GUC remains set from the previous transaction. |
-| Business-to-auth boundary | `pos_neon_app) | SELECT/INSERT/UPDATE/DELETE against each auth table is denied. |
-| Auth-to-business boundary | `pos_neon_auth) | SELECT/INSERT/UPDATE/DELETE against representative tenant tables is denied. |
-| Auth membership lookup | `pos_neon_auth) | Can read only the auth membership fields needed by middleware; cannot read business records. |
+| Business-to-auth boundary | `pos_neon_app` | SELECT/INSERT/UPDATE/DELETE against each auth table is denied. |
+| Auth-to-business boundary | `pos_neon_auth` | SELECT/INSERT/UPDATE/DELETE against representative tenant tables is denied. |
+| Auth membership lookup | `pos_neon_auth` | Can read only the auth membership fields needed by middleware; cannot read business records. |
 | Revoked session | Auth middleware with a synthetic revoked session | Request is rejected with 401. |
 | Suspended membership / tenant | Synthetic user or tenant status changed in a controlled test fixture | Tenant access is rejected. |
 | Expired entitlement | Synthetic expired paid/trial/grace fixture | Tenant access is rejected. |

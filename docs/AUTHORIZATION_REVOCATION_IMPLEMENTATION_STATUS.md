@@ -64,3 +64,20 @@ At commit `76b1c630e7e55930b97dc7f99099cc8311632349`:
 - CI passed on the exact commit: push Staging branch checks, PR App checks, and PR Staging branch checks. The opt-in live Neon subtest is skipped in ordinary CI when its dedicated synthetic fixture variables are absent; CI success is not live concurrency proof.
 
 Remaining: the synthetic fixture subtest has not yet been executed against Neon. Membership insertion/revocation, user suspension, tenant lifecycle, subscription replacement/insertion, and concurrent OAuth callback scenarios still need deterministic coverage and writer-path coordination.
+
+## Business write retry-safety audit — restaurant order creation
+
+The route/service audit found that retail checkout and restaurant settlement already use durable idempotency keys, but `POST /api/restaurant/orders` originally generated a fresh order ID on every retry. A client retry after an uncertain Business COMMIT could therefore create a second order attempt or return a uniqueness error rather than the original result.
+
+The existing migration 005 schema already enforces `UNIQUE (tenant_id, order_no)`. The Staging feature branch now uses that existing tenant-scoped order number as the natural idempotency key:
+
+- Acquires a transaction-scoped advisory lock on the verified tenant ID and normalized order number before checking for an existing order.
+- If an order exists, compares the immutable request header and complete item payload (including quantity, price, course, station, modifiers and notes).
+- Returns the original order ID with `replayed: true` only when the retry payload matches.
+- Rejects reuse of the same order number with a different payload.
+- Returns HTTP 200 for a replay and HTTP 201 for a newly created order.
+- Does not require a schema change or a Neon migration.
+
+Added pure unit tests for matching payloads despite item/object-key order differences, changed header fields, changed quantity/modifiers, and different item sets. These tests do not constitute a live Neon concurrency test; the advisory-lock/unique-constraint behavior still requires the dedicated synthetic Neon integration environment.
+
+The change is on the Staging feature branch only. No Neon SQL, RPC, migration, or production deployment was performed.

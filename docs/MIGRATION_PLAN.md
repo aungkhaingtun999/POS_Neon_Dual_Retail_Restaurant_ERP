@@ -141,3 +141,12 @@
 - OAuth state is now consumed in a short transaction before contacting Google's token endpoint; the database row lock is not held during network I/O.
 - Added unit tests for same-origin validation and HMAC rate-limit keys. Current exact-HEAD CI must be green before treating this code batch as verified.
 - Migrations 006–010, AUTH_DATABASE_URL, APP_ORIGIN, AUTH_RATE_LIMIT_HMAC_KEY, and both runtime credentials remain unprovisioned/unapplied in Neon. No live OAuth, role-isolation, or cross-tenant database integration tests have been run.
+
+
+### Stock movement ledger schema alignment — 2027-01-02
+
+- Source audit found both Retail Checkout and Restaurant recipe FIFO insert into `public.stock_movements`, but migration 005 did not create that table and no migration 006–010 created it.
+- Added additive migration 011 with tenant-scoped product/warehouse foreign keys, numeric quantity/cost constraints, and a tenant-scoped unique idempotency key. This enforces one movement row per tenant/idempotency key at the database layer.
+- Migration 011 is committed but NOT applied. No Neon SQL was executed. Before applying, inspect the target database catalog for an existing `public.stock_movements` table and reconcile any schema differences; `CREATE TABLE IF NOT EXISTS` does not retrofit constraints onto an existing table.
+- No historical movement backfill is included. This migration creates the ledger table only and does not change inventory balances or batches.
+- Retail checkout and Restaurant settlement still require exact-HEAD CI and synthetic Neon transaction tests, including duplicate idempotency-key rollback and concurrent FIFO deduction.

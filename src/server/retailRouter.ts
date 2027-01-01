@@ -1,11 +1,15 @@
 import { Router } from 'express';
 import { requireSession, requireTenantAccess, requireTenantRoles, type AuthenticatedRequest } from './auth/middleware.ts';
 import { listRetailProducts } from './retailCatalogService.ts';
-import { withAuthorizedTenantTransaction } from './db.ts';
+import { TenantAuthorizationError, withAuthorizedTenantTransaction } from './db.ts';
 import { TENANT_OPERATION_ROLES } from './auth/tenantRoles.ts';
 import { completeRetailCheckout, type RetailCheckoutInput } from './retailCheckoutService.ts';
 
 export const retailRouter = Router();
+
+function responseStatus(error: unknown, fallback: number): number {
+  return error instanceof TenantAuthorizationError ? error.statusCode : fallback;
+}
 
 retailRouter.use(requireSession, requireTenantAccess);
 
@@ -24,7 +28,7 @@ retailRouter.get('/products', async (req, res) => {
     const products = await listRetailProducts(auth, tenant.tenantId, { search, activeOnly: true, limit });
     res.json({ products });
   } catch {
-    res.status(503).json({ error: 'Retail catalog is temporarily unavailable.' });
+    res.status(responseStatus(error, 503)).json({ error: error instanceof Error ? error.message : 'Retail catalog is temporarily unavailable.' });
   }
 });
 
@@ -41,8 +45,8 @@ retailRouter.get('/warehouses', async (req, res) => {
       ),
     );
     res.json({ warehouses: result.rows });
-  } catch {
-    res.status(503).json({ error: 'Warehouse list is temporarily unavailable.' });
+  } catch (error) {
+    res.status(responseStatus(error, 503)).json({ error: error instanceof Error ? error.message : 'Warehouse list is temporarily unavailable.' });
   }
 });
 
@@ -89,6 +93,6 @@ retailRouter.post('/checkout', requireTenantRoles(...TENANT_OPERATION_ROLES.reta
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Checkout failed.';
     const clientError = /required|invalid|exceeds|equal|unavailable|changed|insufficient|outside|found/i.test(message);
-    res.status(clientError ? 400 : 409).json({ error: message });
+    res.status(responseStatus(error, clientError ? 400 : 409)).json({ error: message });
   }
 });

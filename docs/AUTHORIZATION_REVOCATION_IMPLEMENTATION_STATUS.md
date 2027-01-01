@@ -1,6 +1,6 @@
 # Authorization Boundary — Implementation Status
 
-**Reviewed PR head:** `833dcedc801318f651977718daffdff692589948`
+**Reviewed PR head:** `ee7a898dfa44dad19fb6610945a9fc993c8d168f`
 **PR #1:** Open / Draft / not merged
 **Database state:** No Neon connection, SQL, RPC, or migration executed during this review.
 
@@ -13,7 +13,7 @@
 - Tenant lifecycle and the currently selected latest subscription row are rechecked and share-locked in the Business transaction. Entitlement is evaluated using PostgreSQL transaction time.
 - Business runtime startup verification fails closed if the restricted business role lacks execute privilege for the required advisory-lock function.
 - Logout now uses the same per-user Business advisory lock, rechecks the exact live session in the Auth database, commits the Auth revocation while the Business lock is still held, and returns HTTP 503 if server-side revocation cannot be confirmed.
-- The exact PR head has passing GitHub Actions checks for TypeScript, unit tests, and production build. These checks are not live Neon integration proof.
+- The application-code parent `833dcedc801318f651977718daffdff692589948` had passing GitHub Actions checks for TypeScript, unit tests, and production build. This documentation-only commit is undergoing its own CI rerun. CI checks are not live Neon integration proof.
 
 ## Logout coordination
 

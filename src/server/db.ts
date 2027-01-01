@@ -254,6 +254,8 @@ export async function withAuthorizedTenantTransaction<T>(
           AND u.status='active'
           AND m.tenant_id=$3
           AND m.status='active'
+          AND (SELECT count(*) FROM public.tenant_memberships active_m
+                WHERE active_m.user_id=u.id AND active_m.status='active')=1
         FOR SHARE OF s,u,m`,
       [principal.sessionTokenHash, principal.userId, tenantId],
     );

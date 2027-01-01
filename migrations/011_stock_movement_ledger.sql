@@ -1,3 +1,5 @@
+BEGIN;
+
 -- Inventory movement ledger required by retail checkout and restaurant recipe FIFO.
 -- Additive only: this migration does not backfill or mutate existing inventory balances/batches.
 
@@ -40,3 +42,5 @@ REVOKE ALL ON TABLE public.stock_movements FROM PUBLIC;
 GRANT SELECT, INSERT ON TABLE public.stock_movements TO pos_neon_app;
 REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
   ON TABLE public.stock_movements FROM pos_neon_app;
+
+COMMIT;

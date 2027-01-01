@@ -7,21 +7,21 @@ function fixture(options: { lookupUserId?: string | null; currentSession?: boole
   let businessConnects = 0;
   const businessClient = {
     query: async (sql: string) => {
-      events.push(`business:${sql.trim().split(/\\s+/).slice(0, 4).join(' ')}`);
+      events.push(`business:${sql.trim().split(/\s+/).slice(0, 4).join(' ')}`);
       return { rows: [], rowCount: 1 };
     },
     release: () => events.push('business:release'),
   };
   const authClient = {
     query: async (sql: string) => {
-      const normalized = sql.trim().replace(/\\s+/g, ' ');
+      const normalized = sql.trim().replace(/\s+/g, ' ');
       events.push(`auth:${normalized.slice(0, 42)}`);
       if (/SELECT id,user_id/.test(normalized)) {
         return options.currentSession === false
           ? { rows: [], rowCount: 0 }
           : { rows: [{ id: 'synthetic-session-id', user_id: 'synthetic-user-id' }], rowCount: 1 };
       }
-      if (/UPDATE public\\.auth_sessions/.test(normalized)) {
+      if (/UPDATE public\.auth_sessions/.test(normalized)) {
         return { rows: [], rowCount: options.updateCount ?? 1 };
       }
       return { rows: [], rowCount: 1 };

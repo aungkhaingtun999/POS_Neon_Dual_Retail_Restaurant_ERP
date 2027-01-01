@@ -128,3 +128,16 @@
 - public.warehouses has the required UNIQUE (tenant_id, id) key, so migration 009's composite foreign key target is valid.
 - public.gl_accounts has no tenant_id and is referenced by journal_lines.account_code; it is a global reference chart. Runtime DML is revoked in the unapplied migration 008.
 - These were metadata-only inspections. No SQL statements, migrations, data writes, role changes, or credentials were executed.
+
+
+### Authentication runtime isolation — continuation
+
+- Split the server into two PostgreSQL pools: business DATABASE_URL and dedicated AUTH_DATABASE_URL. Auth routes/session/membership reads do not fall back to the business pool.
+- Migration 008 now excludes auth tables and the auth audit sequence from pos_neon_app grants, including on reapplication.
+- Migration 010 creates pos_neon_auth, grants only the current auth operations, creates shared OAuth rate-limit storage, and explicitly revokes auth table/sequence access from PUBLIC and pos_neon_app.
+- Added exact Origin checks for all unsafe /api methods and production APP_ORIGIN validation.
+- Added shared PostgreSQL OAuth start/callback rate limiting with HMAC-obscured client identifiers.
+- Production startup verifies the connected business/auth role identities, privilege flags, table ownership, cross-runtime table permissions, and audit sequence separation.
+- OAuth state is now consumed in a short transaction before contacting Google's token endpoint; the database row lock is not held during network I/O.
+- Added unit tests for same-origin validation and HMAC rate-limit keys. Current exact-HEAD CI must be green before treating this code batch as verified.
+- Migrations 006–010, AUTH_DATABASE_URL, APP_ORIGIN, AUTH_RATE_LIMIT_HMAC_KEY, and both runtime credentials remain unprovisioned/unapplied in Neon. No live OAuth, role-isolation, or cross-tenant database integration tests have been run.

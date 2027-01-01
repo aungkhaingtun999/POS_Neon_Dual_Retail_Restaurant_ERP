@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { withTenantTransaction } from './db.ts';
+import { withAuthorizedTenantTransaction } from './db.ts';
+import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { validateRestaurantOrderHeader } from './restaurantValidation.ts';
 import { roundMoneyHalfUp } from './money.ts';
 import { validateStockQuantity } from './quantity.ts';
@@ -35,6 +36,7 @@ function amount(value: number): number {
 
 /** Tenant ID must be derived from a server-verified authenticated principal. */
 export async function createRestaurantOrder(
+  principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   input: RestaurantOrderInput,
 ): Promise<{ orderId: string; orderNo: string; total: string }> {
@@ -50,7 +52,7 @@ export async function createRestaurantOrder(
   });
   const subtotal = amount(lines.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0));
 
-  return withTenantTransaction(verifiedTenantId, async (client) => {
+  return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'restaurantOrderCreate', async (client) => {
     let table: any = null;
     if (input.tableId) {
       const result = await client.query(
@@ -122,12 +124,13 @@ const transitions: Record<KitchenItemStatus, KitchenItemStatus[]> = {
 
 /** KDS item transition with row locks and parent-order status aggregation. */
 export async function transitionKitchenItem(
+  principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   itemId: string,
   nextStatus: KitchenItemStatus,
 ): Promise<{ itemId: string; status: KitchenItemStatus; orderStatus: string }> {
   if (!verifiedTenantId) throw new Error('Verified tenant context is required.');
-  return withTenantTransaction(verifiedTenantId, async (client) => {
+  return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'kitchenItemTransition', async (client) => {
     const locator = await client.query(
       'SELECT order_id FROM public.kitchen_order_items WHERE tenant_id = $1 AND id = $2',
       [verifiedTenantId, itemId],
@@ -178,11 +181,12 @@ export async function transitionKitchenItem(
 }
 
 export async function listKitchenQueue(
+  principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   options: { locationId?: string; statuses?: KitchenItemStatus[] } = {},
 ): Promise<Array<Record<string, unknown>>> {
   if (!verifiedTenantId) throw new Error('Verified tenant context is required.');
-  return withTenantTransaction(verifiedTenantId, async (client) => {
+  return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'kitchenQueueRead', async (client) => {
     const result = await client.query(
       `SELECT o.id AS order_id, o.order_no, o.order_type, o.source, o.table_id,
               o.customer_name, o.note AS order_note, o.created_at AS ordered_at,

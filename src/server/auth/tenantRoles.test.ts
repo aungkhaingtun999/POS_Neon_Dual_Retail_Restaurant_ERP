@@ -34,8 +34,6 @@ test('cashier and kitchen capabilities remain separate', () => {
   assert.equal(isTenantRoleAllowed('viewer', ['owner', 'manager', 'cashier']), false);
 });
 
-import { TENANT_OPERATION_ROLES } from './tenantRoles.ts';
-
 test('server operation policy centralizes all tenant route role requirements', () => {
   assert.deepEqual(TENANT_OPERATION_ROLES.retailCatalogRead, roles);
   assert.deepEqual(TENANT_OPERATION_ROLES.warehouseRead, roles);

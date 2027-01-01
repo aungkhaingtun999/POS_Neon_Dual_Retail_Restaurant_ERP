@@ -83,3 +83,11 @@ Production startup now checks not only SELECT but also INSERT, UPDATE and DELETE
 
 - Production boot now validates APP_ORIGIN as a syntactically valid exact HTTP(S) origin before listening; missing or path-bearing values fail startup.
 - auth_rate_limits has an expiry index. Periodic deletion of expired rate-limit rows is still an operational maintenance item and should be scheduled after migration 010 is applied.
+
+
+### Final runtime authorization hardening — 2027-01-01
+
+- Tenant middleware now rejects any active membership whose role is not one of the five supported tenant roles before granting even read-only tenant access. The role validator has unit tests for supported, unknown, missing, and malformed values.
+- Removed the unused generic tenant transaction helper that accepted privileged `app.role` values. The shared tenant transaction helper continues to set only the fixed non-privileged `tenant_member` context.
+- Runtime startup verification and the read-only privilege audit now flag any executable SECURITY DEFINER function in the public schema. Such functions require explicit review before either runtime identity can be enabled.
+- These are code-level and CI checks only. They do not replace the pending live Neon role, function privilege, RLS, and cross-tenant negative tests after approved migrations and out-of-band credentials are provisioned.

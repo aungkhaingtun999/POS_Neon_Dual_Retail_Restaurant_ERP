@@ -4,7 +4,7 @@ import { listRestaurantTables, setRestaurantTableState } from './restaurantTable
 import { createRestaurantOrder, listKitchenQueue, transitionKitchenItem, type KitchenItemStatus, type RestaurantOrderInput } from './restaurantService.ts';
 import { settleRestaurantOrder, type RestaurantSettlementInput } from './restaurantSettlementService.ts';
 import { saveRestaurantRecipe, getRecipeConsumptionEstimate } from './restaurantRecipeService.ts';
-import { withTenantTransaction } from './db.ts';
+import { withAuthorizedTenantTransaction } from './db.ts';
 import { TENANT_OPERATION_ROLES } from './auth/tenantRoles.ts';
 
 export const restaurantRouter = Router();
@@ -16,10 +16,10 @@ function access(req: Request) {
 }
 
 restaurantRouter.get('/menu', async (req, res) => {
-  const { tenant } = access(req);
-  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  const { auth, tenant } = access(req);
+  if (!auth || !tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   try {
-    const result = await withTenantTransaction(tenant.tenantId, (client) =>
+    const result = await withAuthorizedTenantTransaction(auth, tenant.tenantId, 'restaurantMenuRead', (client) =>
       client.query(
         `SELECT id,sku,name,item_type AS itemType,sale_price::text AS salePrice
            FROM public.products
@@ -39,7 +39,7 @@ restaurantRouter.get('/tables', async (req, res) => {
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   try {
     const locationId = typeof req.query.locationId === 'string' ? req.query.locationId.slice(0, 100) : undefined;
-    res.json({ tables: await listRestaurantTables(tenant.tenantId, { locationId }) });
+    res.json({ tables: await listRestaurantTables(auth, tenant.tenantId, { locationId }) });
   } catch { res.status(503).json({ error: 'Restaurant tables are temporarily unavailable.' }); }
 });
 
@@ -51,7 +51,7 @@ restaurantRouter.patch('/tables/:tableId/status', requireTenantRoles(...TENANT_O
     res.status(400).json({ error: 'Unsupported manual table state.' }); return;
   }
   try {
-    res.json({ table: await setRestaurantTableState(tenant.tenantId, req.params.tableId, state) });
+    res.json({ table: await setRestaurantTableState(auth, tenant.tenantId, req.params.tableId, state) });
   } catch (error) {
     res.status(409).json({ error: error instanceof Error ? error.message : 'Table update failed.' });
   }
@@ -65,7 +65,7 @@ restaurantRouter.post('/orders', requireTenantRoles(...TENANT_OPERATION_ROLES.re
     res.status(400).json({ error: 'Order items are required and must be within the allowed limit.' }); return;
   }
   try {
-    const order = await createRestaurantOrder(tenant.tenantId, {
+    const order = await createRestaurantOrder(auth, tenant.tenantId, {
       orderNo: String(body.orderNo ?? ''),
       orderType: body.orderType as RestaurantOrderInput['orderType'],
       source: body.source,
@@ -97,7 +97,7 @@ restaurantRouter.get('/kitchen-queue', async (req, res) => {
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   try {
     const locationId = typeof req.query.locationId === 'string' ? req.query.locationId.slice(0, 100) : undefined;
-    res.json({ items: await listKitchenQueue(tenant.tenantId, { locationId }) });
+    res.json({ items: await listKitchenQueue(auth, tenant.tenantId, { locationId }) });
   } catch { res.status(503).json({ error: 'Kitchen queue is temporarily unavailable.' }); }
 });
 
@@ -109,7 +109,7 @@ restaurantRouter.patch('/kitchen-items/:itemId/status', requireTenantRoles(...TE
     res.status(400).json({ error: 'Unsupported kitchen item status.' }); return;
   }
   try {
-    res.json(await transitionKitchenItem(tenant.tenantId, req.params.itemId, status));
+    res.json(await transitionKitchenItem(auth, tenant.tenantId, req.params.itemId, status));
   } catch (error) {
     res.status(409).json({ error: error instanceof Error ? error.message : 'Kitchen status update failed.' });
   }
@@ -119,7 +119,7 @@ restaurantRouter.get('/orders/:orderId/summary', async (req, res) => {
   const { tenant } = access(req);
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   try {
-    const summary = await withTenantTransaction(tenant.tenantId, async (client) => {
+    const summary = await withAuthorizedTenantTransaction(auth, tenant.tenantId, 'restaurantOrderSummaryRead', async (client) => {
       const orderResult = await client.query(
         `SELECT o.id, o.order_no AS "orderNo", o.order_type AS "orderType",
                 o.status, o.paid_status AS "paidStatus",
@@ -172,7 +172,7 @@ restaurantRouter.post('/orders/:orderId/settle', requireTenantRoles(...TENANT_OP
     res.status(400).json({ error: 'Settlement payments are required.' }); return;
   }
   try {
-    const result = await settleRestaurantOrder(tenant.tenantId, {
+    const result = await settleRestaurantOrder(auth, tenant.tenantId, {
       orderId: req.params.orderId,
       warehouseId: String(body.warehouseId ?? ''),
       invoiceNo: String(body.invoiceNo ?? ''),
@@ -199,7 +199,7 @@ restaurantRouter.put('/recipes/:menuProductId', requireTenantRoles(...TENANT_OPE
     res.status(400).json({ error: 'Recipe ingredients are required.' }); return;
   }
   try {
-    const result = await saveRestaurantRecipe(tenant.tenantId, {
+    const result = await saveRestaurantRecipe(auth, tenant.tenantId, {
       menuProductId: req.params.menuProductId,
       yieldQuantity: Number(body.yieldQuantity),
       instructions: typeof body.instructions === 'string' ? body.instructions.slice(0, 2000) : null,
@@ -220,7 +220,7 @@ restaurantRouter.get('/recipes/:menuProductId/estimate', async (req, res) => {
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   const quantity = Number(req.query.quantity ?? 1);
   try {
-    res.json({ ingredients: await getRecipeConsumptionEstimate(tenant.tenantId, req.params.menuProductId, quantity) });
+    res.json({ ingredients: await getRecipeConsumptionEstimate(auth, tenant.tenantId, req.params.menuProductId, quantity) });
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : 'Recipe estimate failed.' });
   }

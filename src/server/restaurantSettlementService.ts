@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { withTenantTransaction } from './db.ts';
 import { roundMoneyHalfUp } from './money.ts';
 import { consumeRestaurantRecipeIngredientsInTransaction } from './restaurantRecipeService.ts';
+import { normalizePaymentMethod } from './paymentValidation.ts';
 
 export interface RestaurantSettlementInput {
   orderId: string;
@@ -31,13 +32,19 @@ export async function settleRestaurantOrder(
   }
   if (!input.payments?.length) throw new Error('At least one payment is required.');
   const payments = input.payments.map((payment) => ({
-    method: String(payment.method ?? '').trim(),
+    method: normalizePaymentMethod(payment.method),
     amount: money(payment.amount),
     reference: payment.reference ?? null,
   }));
   if (payments.some((payment) => !payment.method || payment.amount <= 0)) throw new Error('Invalid payment line.');
 
   return withTenantTransaction(verifiedTenantId, async (client) => {
+    const warehouse = await client.query(
+      'SELECT id FROM public.warehouses WHERE tenant_id = $1 AND id = $2 AND is_active = true',
+      [verifiedTenantId, input.warehouseId],
+    );
+    if (!warehouse.rowCount) throw new Error('Active warehouse was not found for this tenant.');
+
     const orderResult = await client.query(
       'SELECT id, location_id, table_id, order_no, order_type, status, paid_status, total, discount_amount, service_charge, tax_amount FROM public.kitchen_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
       [verifiedTenantId, input.orderId],

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { withTenantTransaction } from './db.ts';
+import { withAuthorizedTenantTransaction } from './db.ts';
+import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { roundMoneyHalfUp } from './money.ts';
 import { consumeRestaurantRecipeIngredientsInTransaction } from './restaurantRecipeService.ts';
 import { normalizePaymentMethod } from './paymentValidation.ts';
@@ -24,6 +25,7 @@ function money(value: number): number {
  * verified by the server authentication layer before this function is called.
  */
 export async function settleRestaurantOrder(
+  principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   input: RestaurantSettlementInput,
 ): Promise<{ saleId: string; invoiceNo: string; total: string; replayed: boolean }> {
@@ -38,7 +40,7 @@ export async function settleRestaurantOrder(
   }));
   if (payments.some((payment) => !payment.method || payment.amount <= 0)) throw new Error('Invalid payment line.');
 
-  return withTenantTransaction(verifiedTenantId, async (client) => {
+  return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'restaurantSettlement', async (client) => {
     const warehouse = await client.query(
       'SELECT id FROM public.warehouses WHERE tenant_id = $1 AND id = $2 AND is_active = true',
       [verifiedTenantId, input.warehouseId],

@@ -114,6 +114,47 @@ restaurantRouter.patch('/kitchen-items/:itemId/status', async (req, res) => {
   }
 });
 
+restaurantRouter.get('/orders/:orderId/summary', async (req, res) => {
+  const { tenant } = access(req);
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  try {
+    const summary = await withTenantTransaction(tenant.tenantId, async (client) => {
+      const orderResult = await client.query(
+        `SELECT o.id, o.order_no AS "orderNo", o.order_type AS "orderType",
+                o.status, o.paid_status AS "paidStatus", o.subtotal::text,
+                o.discount_amount::text AS "discountAmount",
+                o.service_charge::text AS "serviceCharge",
+                o.tax_amount::text AS "taxAmount", o.total::text,
+                o.table_id AS "tableId", t.name AS "tableName", t.code AS "tableCode",
+                s.id AS "saleId", s.invoice_no AS "invoiceNo"
+           FROM public.kitchen_orders o
+           LEFT JOIN public.restaurant_tables t
+             ON t.tenant_id = o.tenant_id AND t.id = o.table_id
+           LEFT JOIN public.sales s
+             ON s.tenant_id = o.tenant_id
+            AND s.idempotency_key = 'restaurant-order:' || o.id
+          WHERE o.tenant_id = $1 AND o.id = $2`,
+        [tenant.tenantId, req.params.orderId],
+      );
+      const order = orderResult.rows[0];
+      if (!order) return null;
+      const itemResult = await client.query(
+        `SELECT id, product_name AS "productName", qty::text,
+                unit_price::text AS "unitPrice", course, station, status
+           FROM public.kitchen_order_items
+          WHERE tenant_id = $1 AND order_id = $2
+          ORDER BY created_at, id`,
+        [tenant.tenantId, order.id],
+      );
+      return { ...order, items: itemResult.rows };
+    });
+    if (!summary) { res.status(404).json({ error: 'Restaurant order was not found.' }); return; }
+    res.json({ order: summary });
+  } catch {
+    res.status(503).json({ error: 'Restaurant order summary is temporarily unavailable.' });
+  }
+});
+
 restaurantRouter.post('/orders/:orderId/settle', async (req, res) => {
   const { auth, tenant } = access(req);
   if (!auth || !tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }

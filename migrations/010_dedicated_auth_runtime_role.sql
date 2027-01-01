@@ -46,6 +46,7 @@ CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_expiry
 REVOKE ALL PRIVILEGES ON TABLE public.auth_rate_limits FROM PUBLIC, pos_neon_app;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.auth_rate_limits TO pos_neon_auth;
 
+REVOKE ALL PRIVILEGES ON SEQUENCE public.auth_audit_events_id_seq FROM PUBLIC, pos_neon_app;
 GRANT USAGE, SELECT ON SEQUENCE public.auth_audit_events_id_seq TO pos_neon_auth;
 
 COMMIT;

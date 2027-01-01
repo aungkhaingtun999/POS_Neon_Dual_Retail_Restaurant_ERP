@@ -1,0 +1,157 @@
+import { Router } from 'express';
+import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './auth/middleware.ts';
+import { listRestaurantTables, setRestaurantTableState } from './restaurantTableService.ts';
+import { createRestaurantOrder, listKitchenQueue, transitionKitchenItem, type KitchenItemStatus, type RestaurantOrderInput } from './restaurantService.ts';
+import { settleRestaurantOrder, type RestaurantSettlementInput } from './restaurantSettlementService.ts';
+import { saveRestaurantRecipe, getRecipeConsumptionEstimate } from './restaurantRecipeService.ts';
+
+export const restaurantRouter = Router();
+restaurantRouter.use(requireSession, requireTenantAccess);
+
+function access(req: Parameters<typeof requireTenantAccess>[0]) {
+  const request = req as AuthenticatedRequest;
+  return { auth: request.auth, tenant: request.tenantAccess };
+}
+
+restaurantRouter.get('/tables', async (req, res) => {
+  const { tenant } = access(req);
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  try {
+    const locationId = typeof req.query.locationId === 'string' ? req.query.locationId.slice(0, 100) : undefined;
+    res.json({ tables: await listRestaurantTables(tenant.tenantId, { locationId }) });
+  } catch { res.status(503).json({ error: 'Restaurant tables are temporarily unavailable.' }); }
+});
+
+restaurantRouter.patch('/tables/:tableId/status', async (req, res) => {
+  const { tenant } = access(req);
+  const state = req.body?.status;
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  if (!['free', 'reserved', 'cleaning'].includes(state)) {
+    res.status(400).json({ error: 'Unsupported manual table state.' }); return;
+  }
+  try {
+    res.json({ table: await setRestaurantTableState(tenant.tenantId, req.params.tableId, state) });
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : 'Table update failed.' });
+  }
+});
+
+restaurantRouter.post('/orders', async (req, res) => {
+  const { tenant } = access(req);
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  const body = req.body as Partial<RestaurantOrderInput> | undefined;
+  if (!body || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 100) {
+    res.status(400).json({ error: 'Order items are required and must be within the allowed limit.' }); return;
+  }
+  try {
+    const order = await createRestaurantOrder(tenant.tenantId, {
+      orderNo: String(body.orderNo ?? ''),
+      orderType: body.orderType as RestaurantOrderInput['orderType'],
+      source: body.source,
+      locationId: body.locationId ?? null,
+      tableId: body.tableId ?? null,
+      guestCount: Number(body.guestCount ?? 1),
+      customerName: body.customerName ?? null,
+      customerPhone: body.customerPhone ?? null,
+      deliveryAddress: body.deliveryAddress ?? null,
+      note: body.note ?? null,
+      items: body.items.map((item) => ({
+        productId: String(item.productId ?? ''),
+        quantity: Number(item.quantity),
+        unitPrice: Number(item.unitPrice),
+        course: item.course,
+        station: item.station,
+        modifiers: item.modifiers,
+        note: item.note ?? null,
+      })),
+    });
+    res.status(201).json(order);
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : 'Restaurant order failed.' });
+  }
+});
+
+restaurantRouter.get('/kitchen-queue', async (req, res) => {
+  const { tenant } = access(req);
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  try {
+    const locationId = typeof req.query.locationId === 'string' ? req.query.locationId.slice(0, 100) : undefined;
+    res.json({ items: await listKitchenQueue(tenant.tenantId, { locationId }) });
+  } catch { res.status(503).json({ error: 'Kitchen queue is temporarily unavailable.' }); }
+});
+
+restaurantRouter.patch('/kitchen-items/:itemId/status', async (req, res) => {
+  const { tenant } = access(req);
+  const status = req.body?.status as KitchenItemStatus;
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  if (!['pending', 'preparing', 'ready', 'served', 'cancelled'].includes(status)) {
+    res.status(400).json({ error: 'Unsupported kitchen item status.' }); return;
+  }
+  try {
+    res.json(await transitionKitchenItem(tenant.tenantId, req.params.itemId, status));
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : 'Kitchen status update failed.' });
+  }
+});
+
+restaurantRouter.post('/orders/:orderId/settle', async (req, res) => {
+  const { auth, tenant } = access(req);
+  if (!auth || !tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  const body = req.body as Partial<RestaurantSettlementInput> | undefined;
+  if (!body || !Array.isArray(body.payments) || body.payments.length < 1 || body.payments.length > 10) {
+    res.status(400).json({ error: 'Settlement payments are required.' }); return;
+  }
+  try {
+    const result = await settleRestaurantOrder(tenant.tenantId, {
+      orderId: req.params.orderId,
+      warehouseId: String(body.warehouseId ?? ''),
+      invoiceNo: String(body.invoiceNo ?? ''),
+      payments: body.payments.map((payment) => ({
+        method: String(payment.method ?? ''),
+        amount: Number(payment.amount),
+        reference: payment.reference ?? null,
+      })),
+      cashierId: auth.userId,
+      cashierName: auth.email,
+      currency: body.currency === 'USD' || body.currency === 'THB' ? body.currency : 'MMK',
+    });
+    res.status(result.replayed ? 200 : 201).json(result);
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : 'Restaurant settlement failed.' });
+  }
+});
+
+restaurantRouter.put('/recipes/:menuProductId', async (req, res) => {
+  const { tenant } = access(req);
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  const body = req.body;
+  if (!Array.isArray(body?.ingredients) || body.ingredients.length < 1 || body.ingredients.length > 100) {
+    res.status(400).json({ error: 'Recipe ingredients are required.' }); return;
+  }
+  try {
+    const result = await saveRestaurantRecipe(tenant.tenantId, {
+      menuProductId: req.params.menuProductId,
+      yieldQuantity: Number(body.yieldQuantity),
+      instructions: typeof body.instructions === 'string' ? body.instructions.slice(0, 2000) : null,
+      ingredients: body.ingredients.map((item: any) => ({
+        ingredientProductId: String(item.ingredientProductId ?? ''),
+        quantity: Number(item.quantity),
+        unit: String(item.unit ?? ''),
+      })),
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : 'Recipe update failed.' });
+  }
+});
+
+restaurantRouter.get('/recipes/:menuProductId/estimate', async (req, res) => {
+  const { tenant } = access(req);
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  const quantity = Number(req.query.quantity ?? 1);
+  try {
+    res.json({ ingredients: await getRecipeConsumptionEstimate(tenant.tenantId, req.params.menuProductId, quantity) });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Recipe estimate failed.' });
+  }
+});

@@ -106,3 +106,46 @@ export async function withAuthorizedTenantTransaction<T>(
     client.release();
   }
 }
+
+
+/**
+ * Verify the connected credentials are the intended non-owner runtime roles.
+ * This is run at production startup after the required migrations are applied.
+ */
+export async function verifyRuntimeDatabaseRoles(): Promise<void> {
+  const verify = async (
+    runtimePool: Pool,
+    expectedRole: 'pos_neon_app' | 'pos_neon_auth',
+    requiredTable: string,
+    forbiddenTable: string,
+  ) => {
+    const result = await runtimePool.query(
+      `SELECT current_user AS role,
+              r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolinherit,
+              EXISTS (
+                SELECT 1 FROM pg_tables t
+                 WHERE t.schemaname='public' AND t.tableowner=current_user
+              ) AS owns_public_table,
+              has_table_privilege(current_user,$1,'SELECT') AS has_required_select,
+              has_table_privilege(current_user,$2,'SELECT') AS has_forbidden_select
+         FROM pg_roles r
+        WHERE r.rolname=current_user`,
+      [requiredTable, forbiddenTable],
+    );
+    const row = result.rows[0];
+    if (!row
+      || row.role !== expectedRole
+      || row.rolsuper
+      || row.rolbypassrls
+      || row.rolcreaterole
+      || row.rolinherit
+      || row.owns_public_table
+      || !row.has_required_select
+      || row.has_forbidden_select) {
+      throw new Error(`Database runtime role verification failed for ${expectedRole}.`);
+    }
+  };
+
+  await verify(pool, 'pos_neon_app', 'public.sales', 'public.app_users');
+  await verify(getAuthPool(), 'pos_neon_auth', 'public.app_users', 'public.sales');
+}

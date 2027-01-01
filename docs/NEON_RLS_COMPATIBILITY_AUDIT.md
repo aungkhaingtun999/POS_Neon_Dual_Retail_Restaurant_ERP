@@ -74,3 +74,8 @@ The runtime role must not mutate this shared chart. Migration 008 now explicitly
 - Production startup now verifies both connected database roles, role flags, absence of public table ownership, and expected/forbidden table SELECT privileges before listening.
 - Migrations 006–010 remain unapplied. AUTH_DATABASE_URL and AUTH_RATE_LIMIT_HMAC_KEY have not been provisioned. Live role/grant negative tests are still required before either runtime identity is enabled.
 - TRUST_PROXY_HOPS must match the actual trusted reverse-proxy topology; incorrect values can weaken IP-based rate limiting.
+
+
+### Additional runtime privilege assertions
+
+Production startup now checks not only SELECT but also INSERT, UPDATE and DELETE denial on the other runtime's protected table. It also checks the auth audit sequence: the business role must not have USAGE, while the auth role must have it. These checks are startup guards; live verification remains pending until migration 010 and both credentials are provisioned.

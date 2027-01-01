@@ -3,12 +3,13 @@ import { getAuthPool, withTenantTransaction } from '../db.ts';
 import { hashToken } from './security.ts';
 import { SESSION_AUTH_QUERY } from './sessionQuery.ts';
 import { isKnownTenantRole, isTenantRoleAllowed, type TenantRole } from './tenantRoles.ts';
+import type { AuthorizationPrincipal } from './authorizationPrincipal.ts';
 
 const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Host-pos_session' : 'pos_session';
 
 export interface AuthenticatedRequest extends Request {
   // Internal-only authorization context. Never serialize or log sessionTokenHash.
-  auth?: { userId: string; googleSub: string; email: string; isPlatformOwner: boolean; sessionTokenHash: string };
+  auth?: AuthorizationPrincipal;
   tenantAccess?: { tenantId: string; role: string; tier: string; lifecycle: string };
 }
 

@@ -99,7 +99,7 @@ export async function completeRetailCheckout(
     const saleId = randomUUID();
     const saleItems: Array<{ id: string; productId: string; productName: string; quantity: number; unitPrice: number; unitCost: number; discount: number; lineTotal: number }> = [];
 
-    for (const line of normalized) {
+    for (const [lineIndex, line] of normalized.entries()) {
       const productResult = await client.query(
         'SELECT id, name, sale_price, track_stock, is_active FROM public.products WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
         [verifiedTenantId, line.productId],
@@ -131,12 +131,14 @@ export async function completeRetailCheckout(
         }
         if (remaining > 0) throw new Error(`Insufficient stock for product ${line.productId}.`);
         await client.query(
-          'UPDATE public.inventory_balances SET quantity = quantity - $3, updated_at = now() WHERE tenant_id = $1 AND product_id = $2 AND warehouse_id = $4',
+          const balanceUpdate = await client.query(
+          'UPDATE public.inventory_balances SET quantity = quantity - $3, updated_at = now() WHERE tenant_id = $1 AND product_id = $2 AND warehouse_id = $4 AND quantity >= $3',
           [verifiedTenantId, line.productId, line.quantity, input.warehouseId],
         );
+        if (balanceUpdate.rowCount !== 1) throw new Error(`Inventory balance is missing or insufficient for product ${line.productId}.`);
         await client.query(
-          'INSERT INTO public.stock_movements (id, tenant_id, product_id, product_name, warehouse_id, movement_type, qty_change, unit_cost, idempotency_key) VALUES ($1,$2,$3,$4,$5,'sale',$6,$7,$8)',
-          [randomUUID(), verifiedTenantId, line.productId, product.name, input.warehouseId, -line.quantity, totalCost / line.quantity, `sale:${input.idempotencyKey}:${line.productId}`],
+          "INSERT INTO public.stock_movements (id, tenant_id, product_id, product_name, warehouse_id, movement_type, qty_change, unit_cost, idempotency_key) VALUES ($1,$2,$3,$4,$5,'sale',$6,$7,$8)",
+          [randomUUID(), verifiedTenantId, line.productId, product.name, input.warehouseId, -line.quantity, totalCost / line.quantity, `sale:${input.idempotencyKey}:${lineIndex}:${line.productId}`],
         );
       }
 

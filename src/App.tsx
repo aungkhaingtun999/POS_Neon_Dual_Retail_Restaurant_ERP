@@ -5,6 +5,8 @@ type DbStatus = {
   provider?: string;
   database?: string;
   postgresVersion?: string;
+  schemaReady?: boolean;
+  missingTables?: string[];
   error?: string;
 };
 
@@ -48,7 +50,7 @@ export default function App() {
           <div><p className="eyebrow">DATABASE CONNECTION</p><h2>Neon PostgreSQL</h2></div>
           <span className={status?.ok ? 'status good' : 'status bad'}>{checking ? 'CHECKING' : status?.ok ? 'CONNECTED' : 'NOT CONNECTED'}</span>
         </div>
-        <p className="connection-copy">{checking ? 'Checking the server connection…' : status?.ok ? 'The application backend successfully reached the configured Neon database.' : status?.error ?? 'Database connection unavailable.'}</p>
+        <p className="connection-copy">{checking ? 'Checking the server connection…' : status?.ok ? 'Neon is connected and the required Retail + Restaurant tables are present.' : status?.missingTables?.length ? `Neon is connected, but schema setup is incomplete: ${status.missingTables.join(', ')}.` : status?.error ?? 'Database connection unavailable.'}</p>
         {status?.ok && <div className="db-details"><span>Database<strong>{status.database}</strong></span><span>PostgreSQL<strong>{status.postgresVersion?.split(' ')[0]}</strong></span><span>Provider<strong>Neon</strong></span></div>}
         <div className="connection-footer"><small>{lastChecked ? `Last checked ${lastChecked}` : 'Not checked yet'}</small><button onClick={() => void checkDatabase()} disabled={checking}>{checking ? 'Checking…' : 'Check connection'}</button></div>
       </section>

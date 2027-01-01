@@ -24,9 +24,11 @@ SELECT
        AND pg_has_role(r.oid, member_role.oid, 'MEMBER')
   ) AS has_any_role_membership,
   EXISTS (
-    SELECT 1 FROM pg_tables t
-     WHERE t.schemaname = 'public' AND t.tableowner = current_user
-  ) AS owns_public_table
+    SELECT 1
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relowner = r.oid
+  ) AS owns_public_relation
 FROM pg_roles r
 WHERE r.rolname = current_user;
 

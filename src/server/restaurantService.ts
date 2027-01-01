@@ -4,6 +4,7 @@ import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { validateRestaurantOrderHeader } from './restaurantValidation.ts';
 import { roundMoneyHalfUp } from './money.ts';
 import { validateStockQuantity } from './quantity.ts';
+import { isSameRestaurantOrderRequest } from './restaurantOrderReplay.ts';
 
 export type RestaurantOrderType = 'dine_in' | 'takeaway' | 'delivery' | 'qr_order';
 export type KitchenItemStatus = 'pending' | 'preparing' | 'ready' | 'served' | 'cancelled';
@@ -39,10 +40,11 @@ export async function createRestaurantOrder(
   principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   input: RestaurantOrderInput,
-): Promise<{ orderId: string; orderNo: string; total: string }> {
+): Promise<{ orderId: string; orderNo: string; total: string; replayed: boolean }> {
   if (!verifiedTenantId) throw new Error('Verified tenant context is required.');
   if (!input.orderNo?.trim() || !input.items?.length) throw new Error('Order number and items are required.');
   validateRestaurantOrderHeader(input);
+  const orderNo = input.orderNo.trim();
 
   const lines = input.items.map((item) => {
     if (!item.productId) {
@@ -53,6 +55,58 @@ export async function createRestaurantOrder(
   const subtotal = amount(lines.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0));
 
   return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'restaurantOrderCreate', async (client) => {
+    // The schema already enforces UNIQUE (tenant_id, order_no). Serialize the
+    // lookup and insert so a retried/concurrent request can return the original
+    // order instead of creating a duplicate or failing on the unique constraint.
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      [verifiedTenantId, orderNo],
+    );
+    const existing = await client.query(
+      `SELECT id, order_type, source, location_id, table_id, guest_count,
+              customer_name, customer_phone, delivery_address, note, subtotal::text
+         FROM public.kitchen_orders
+        WHERE tenant_id=$1 AND order_no=$2
+        FOR UPDATE`,
+      [verifiedTenantId, orderNo],
+    );
+    if (existing.rows[0]) {
+      const savedItems = await client.query(
+        `SELECT product_id, qty::text, unit_price::text, course, station, modifiers, note
+           FROM public.kitchen_order_items
+          WHERE tenant_id=$1 AND order_id=$2`,
+        [verifiedTenantId, existing.rows[0].id],
+      );
+      const same = isSameRestaurantOrderRequest(existing.rows[0], savedItems.rows, {
+        orderType: input.orderType,
+        source: input.source,
+        locationId: input.locationId,
+        tableId: input.tableId,
+        guestCount: input.guestCount,
+        customerName: input.customerName,
+        customerPhone: input.customerPhone,
+        deliveryAddress: input.deliveryAddress,
+        note: input.note,
+        subtotal,
+        lines: lines.map((line) => ({
+          productId: line.productId,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice.toFixed(2),
+          course: line.course ?? 'main',
+          station: line.station?.trim() || 'hot',
+          modifiers: line.modifiers ?? [],
+          note: line.note ?? null,
+        })),
+      });
+      if (!same) throw new Error('Restaurant order number was already used for a different order payload.');
+      return {
+        orderId: existing.rows[0].id,
+        orderNo,
+        total: Number(existing.rows[0].subtotal).toFixed(2),
+        replayed: true,
+      };
+    }
+
     let table: any = null;
     if (input.tableId) {
       const result = await client.query(
@@ -93,7 +147,7 @@ export async function createRestaurantOrder(
 
     await client.query(
       'INSERT INTO public.kitchen_orders (id, tenant_id, location_id, table_id, order_no, order_type, source, status, guest_count, customer_name, customer_phone, delivery_address, subtotal, total, note) VALUES ($1,$2,$3,$4,$5,$6,$7,\'pending\',$8,$9,$10,$11,$12,$12,$13)',
-      [orderId, verifiedTenantId, input.locationId ?? null, input.tableId ?? null, input.orderNo, input.orderType, input.source ?? 'pos', input.guestCount ?? 1, input.customerName ?? null, input.customerPhone ?? null, input.deliveryAddress ?? null, subtotal, input.note ?? null],
+      [orderId, verifiedTenantId, input.locationId ?? null, input.tableId ?? null, orderNo, input.orderType, input.source ?? 'pos', input.guestCount ?? 1, input.customerName ?? null, input.customerPhone ?? null, input.deliveryAddress ?? null, subtotal, input.note ?? null],
     );
 
     for (const line of orderLines) {
@@ -110,7 +164,7 @@ export async function createRestaurantOrder(
       );
     }
 
-    return { orderId, orderNo: input.orderNo, total: subtotal.toFixed(2) };
+    return { orderId, orderNo, total: subtotal.toFixed(2), replayed: false };
   });
 }
 

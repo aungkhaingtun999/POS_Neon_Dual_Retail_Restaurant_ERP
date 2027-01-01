@@ -159,6 +159,25 @@ export async function completeRetailCheckout(
           'SELECT id, remaining_qty, unit_cost FROM public.inventory_batches WHERE tenant_id = $1 AND product_id = $2 AND warehouse_id = $3 AND remaining_qty > 0 ORDER BY received_at, id FOR UPDATE',
           [verifiedTenantId, line.productId, input.warehouseId],
         );
+        // Compare exact PostgreSQL numeric totals while the FIFO batch rows and
+        // balance row are locked. This detects drift before either ledger changes.
+        const consistency = await client.query(
+          `SELECT b.quantity = COALESCE((
+             SELECT SUM(ib.remaining_qty)
+               FROM public.inventory_batches ib
+              WHERE ib.tenant_id = b.tenant_id
+                AND ib.product_id = b.product_id
+                AND ib.warehouse_id = b.warehouse_id
+           ), 0) AS consistent
+             FROM public.inventory_balances b
+            WHERE b.tenant_id = $1 AND b.product_id = $2 AND b.warehouse_id = $3
+            FOR UPDATE`,
+          [verifiedTenantId, line.productId, input.warehouseId],
+        );
+        if (!consistency.rowCount) throw new Error(`Inventory balance is missing for product ${line.productId}.`);
+        if (!consistency.rows[0].consistent) {
+          throw new Error(`Inventory batch total does not match the balance for product ${line.productId}.`);
+        }
         for (const batch of batches.rows) {
           if (remaining <= 0) break;
           const available = Number(batch.remaining_qty);

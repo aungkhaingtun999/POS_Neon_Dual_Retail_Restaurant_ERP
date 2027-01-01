@@ -123,7 +123,9 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
               r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,
               r.rolreplication,r.rolinherit,r.rolcanlogin,
               EXISTS (
-                SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid
+                SELECT 1 FROM pg_roles inherited_role
+                 WHERE inherited_role.oid <> r.oid
+                   AND pg_has_role(r.oid,inherited_role.oid,'MEMBER')
               ) AS has_role_memberships,
               EXISTS (
                 SELECT 1 FROM pg_tables t

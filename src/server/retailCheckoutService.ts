@@ -150,6 +150,14 @@ export async function completeRetailCheckout(
     const stockLockLines = normalized
       .map((line, originalIndex) => ({ line, originalIndex }))
       .sort((a, b) => a.line.productId.localeCompare(b.line.productId) || a.originalIndex - b.originalIndex);
+    const stockProductIds = [...new Set(stockLockLines.map(({ line }) => line.productId))].sort();
+    // Retail and Restaurant acquire product-row locks before FIFO batch/balance locks.
+    // Lock the complete product set first so overlapping multi-item checkouts serialize
+    // before either transaction starts taking inventory ledger locks.
+    await client.query(
+      'SELECT id FROM public.products WHERE tenant_id = $1 AND id = ANY($2::text[]) ORDER BY id FOR UPDATE',
+      [verifiedTenantId, stockProductIds],
+    );
 
     for (const [lineIndex, entry] of stockLockLines.entries()) {
       const line = entry.line;

@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { OAuth2Client } from 'google-auth-library';
 import { createHash, randomBytes } from 'node:crypto';
-import { pool } from '../db.ts';
+import { getAuthPool } from '../db.ts';
 import { clearSessionCookie, createOpaqueToken, hashToken, sessionCookie } from './security.ts';
 import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './middleware.ts';
 
@@ -57,7 +57,7 @@ authRouter.get('/google/start', async (_req, res) => {
   const nonce = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + 5 * 60_000);
   try {
-    await pool.query(
+    await getAuthPool().query(
       `INSERT INTO public.auth_oauth_transactions(state_hash,nonce_hash,expires_at)
        VALUES ($1,$2,$3)`,
       [sha256(state), sha256(nonce), expiresAt],
@@ -86,7 +86,7 @@ authRouter.get('/google/callback', async (req, res) => {
     return;
   }
 
-  const db = await pool.connect();
+  const db = await getAuthPool().connect();
   try {
     await db.query('BEGIN');
     const tx = await db.query(
@@ -194,7 +194,7 @@ authRouter.get('/google/callback', async (req, res) => {
 authRouter.post('/logout', async (req, res) => {
   const token = readCookie(req, SESSION_COOKIE_NAME);
   if (token) {
-    await pool.query(
+    await getAuthPool().query(
       'UPDATE public.auth_sessions SET revoked_at=now() WHERE session_token_hash=$1 AND revoked_at IS NULL',
       [hashToken(token)],
     ).catch(() => undefined);

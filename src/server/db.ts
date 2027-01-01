@@ -117,44 +117,99 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
     runtimePool: Pool,
     expectedRole: 'pos_neon_app' | 'pos_neon_auth',
     requiredTable: string,
-    forbiddenTable: string,
   ) => {
     const result = await runtimePool.query(
       `SELECT current_user AS role,
-              r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolinherit,
+              r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,
+              r.rolreplication,r.rolinherit,r.rolcanlogin,
+              EXISTS (
+                SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid
+              ) AS has_role_memberships,
               EXISTS (
                 SELECT 1 FROM pg_tables t
                  WHERE t.schemaname='public' AND t.tableowner=current_user
               ) AS owns_public_table,
               has_table_privilege(current_user,$1,'SELECT') AS has_required_select,
-              has_table_privilege(current_user,$2,'SELECT') AS has_forbidden_select,
-              has_table_privilege(current_user,$2,'INSERT') AS has_forbidden_insert,
-              has_table_privilege(current_user,$2,'UPDATE') AS has_forbidden_update,
-              has_table_privilege(current_user,$2,'DELETE') AS has_forbidden_delete,
+              EXISTS (
+                SELECT 1
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid=c.relnamespace
+                 WHERE n.nspname='public' AND c.relkind IN ('r','p')
+                   AND c.relname IN (
+                     'app_users','tenant_memberships','auth_sessions',
+                     'auth_audit_events','platform_owner_authorizations',
+                     'auth_oauth_transactions','auth_rate_limits'
+                   )
+                   AND (
+                     has_table_privilege(current_user,c.oid,'SELECT')
+                     OR has_table_privilege(current_user,c.oid,'INSERT')
+                     OR has_table_privilege(current_user,c.oid,'UPDATE')
+                     OR has_table_privilege(current_user,c.oid,'DELETE')
+                     OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+                     OR has_table_privilege(current_user,c.oid,'REFERENCES')
+                     OR has_table_privilege(current_user,c.oid,'TRIGGER')
+                   )
+              ) AS has_any_auth_table_privilege,
+              EXISTS (
+                SELECT 1
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid=c.relnamespace
+                 WHERE n.nspname='public' AND c.relkind IN ('r','p')
+                   AND c.relname NOT IN (
+                     'app_users','tenant_memberships','auth_sessions',
+                     'auth_audit_events','platform_owner_authorizations',
+                     'auth_oauth_transactions','auth_rate_limits'
+                   )
+                   AND (
+                     has_table_privilege(current_user,c.oid,'SELECT')
+                     OR has_table_privilege(current_user,c.oid,'INSERT')
+                     OR has_table_privilege(current_user,c.oid,'UPDATE')
+                     OR has_table_privilege(current_user,c.oid,'DELETE')
+                     OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+                     OR has_table_privilege(current_user,c.oid,'REFERENCES')
+                     OR has_table_privilege(current_user,c.oid,'TRIGGER')
+                   )
+              ) AS has_any_business_table_privilege,
+              EXISTS (
+                SELECT 1
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid=c.relnamespace
+                 WHERE n.nspname='public' AND c.relkind='S'
+                   AND c.relname <> 'auth_audit_events_id_seq'
+                   AND (
+                     has_sequence_privilege(current_user,c.oid,'USAGE')
+                     OR has_sequence_privilege(current_user,c.oid,'SELECT')
+                     OR has_sequence_privilege(current_user,c.oid,'UPDATE')
+                   )
+              ) AS has_any_business_sequence_privilege,
               has_sequence_privilege(current_user,'public.auth_audit_events_id_seq','USAGE') AS has_auth_sequence_usage
          FROM pg_roles r
         WHERE r.rolname=current_user`,
-      [requiredTable, forbiddenTable],
+      [requiredTable],
     );
     const row = result.rows[0];
-    if (!row
+    const commonFailure = !row
       || row.role !== expectedRole
       || row.rolsuper
       || row.rolbypassrls
       || row.rolcreaterole
+      || row.rolcreatedb
+      || row.rolreplication
       || row.rolinherit
+      || !row.rolcanlogin
+      || row.has_role_memberships
       || row.owns_public_table
-      || !row.has_required_select
-      || row.has_forbidden_select
-      || row.has_forbidden_insert
-      || row.has_forbidden_update
-      || row.has_forbidden_delete
-      || (expectedRole === 'pos_neon_app' && row.has_auth_sequence_usage)
-      || (expectedRole === 'pos_neon_auth' && !row.has_auth_sequence_usage)) {
+      || !row.has_required_select;
+    const isolationFailure = expectedRole === 'pos_neon_app'
+      ? row?.has_any_auth_table_privilege || row?.has_auth_sequence_usage
+      : row?.has_any_business_table_privilege
+        || row?.has_any_business_sequence_privilege
+        || !row?.has_auth_sequence_usage;
+    if (commonFailure || isolationFailure) {
       throw new Error(`Database runtime role verification failed for ${expectedRole}.`);
     }
   };
 
-  await verify(pool, 'pos_neon_app', 'public.sales', 'public.app_users');
-  await verify(getAuthPool(), 'pos_neon_auth', 'public.app_users', 'public.sales');
+  await verify(pool, 'pos_neon_app', 'public.sales');
+  await verify(getAuthPool(), 'pos_neon_auth', 'public.app_users');
 }

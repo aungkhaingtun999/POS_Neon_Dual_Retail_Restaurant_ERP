@@ -140,7 +140,7 @@ test('Neon runtime role and tenant isolation (explicit synthetic staging opt-in 
 
     await t.test('auth and business table privileges are isolated in both directions', async () => {
       const authTables = ['app_users','tenant_memberships','auth_sessions','auth_audit_events','platform_owner_authorizations','auth_oauth_transactions','auth_rate_limits'];
-      const businessTables = ['tenants','products','sales','sale_items','sale_payments','inventory_batches','inventory_balances','kitchen_orders','kitchen_order_items'];
+      const businessTables = ['tenants','products','sales','sale_items','sale_payments','inventory_batches','inventory_balances','stock_movements','kitchen_orders','kitchen_order_items'];
       for (const table of authTables) {
         const r = await business.query(
           'SELECT has_table_privilege(current_user,$1,\'SELECT\') OR has_table_privilege(current_user,$1,\'INSERT\') OR has_table_privilege(current_user,$1,\'UPDATE\') OR has_table_privilege(current_user,$1,\'DELETE\') AS has_access',
@@ -155,6 +155,21 @@ test('Neon runtime role and tenant isolation (explicit synthetic staging opt-in 
         );
         assert.equal(r.rows[0].has_access, false, `auth role must not access ${table}`);
       }
+    });
+
+    await t.test('stock movement ledger grants only read/append to business runtime', async () => {
+      const result = await business.query(
+        `SELECT has_table_privilege(current_user,'public.stock_movements','SELECT') AS can_read,
+                has_table_privilege(current_user,'public.stock_movements','INSERT') AS can_insert,
+                has_table_privilege(current_user,'public.stock_movements','UPDATE') AS can_update,
+                has_table_privilege(current_user,'public.stock_movements','DELETE') AS can_delete,
+                has_table_privilege(current_user,'public.stock_movements','TRUNCATE') AS can_truncate`,
+      );
+      assert.equal(result.rows[0].can_read, true);
+      assert.equal(result.rows[0].can_insert, true);
+      assert.equal(result.rows[0].can_update, false);
+      assert.equal(result.rows[0].can_delete, false);
+      assert.equal(result.rows[0].can_truncate, false);
     });
 
     await t.test('tenant RLS hides all products without a tenant context', async () => {

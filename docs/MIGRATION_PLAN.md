@@ -67,3 +67,13 @@
 - OAuth callback no longer joins the RLS-protected tenants table before a tenant GUC is set. Tenant lifecycle/subscription validation remains in the tenant-access middleware.
 - These are backend API foundations. The React Retail/Restaurant screens are not yet connected, and no Neon migrations were applied.
 - CI workflow run results were not returned for the latest commits; build/test status remains unverified.
+
+### Latest implementation increment
+
+- Connected the React workspace to the authenticated Retail product and active-warehouse APIs.
+- Added a Retail cart with quantity accumulation, MMK total calculation and cash checkout submission. The server remains authoritative for product prices, stock, FIFO consumption, payment-total equality and atomic sale writes.
+- Connected Restaurant tables and KDS queue to the restaurant APIs, including the allowed kitchen status progression controls.
+- Hardened dine-in table locking: a new order can no longer reuse an occupied table or overwrite an existing active order.
+- Added a tenant-scoped active warehouse listing endpoint for Retail checkout.
+- UI remains an early operational slice: Restaurant order entry/settlement UI, refunds, multiple payment methods (including KPay/Wave Money), customer management, full inventory and reporting screens remain to be built.
+- No Neon migrations or production deployments were performed. Build/lint/test status is still unverified because no GitHub Actions workflow run was returned for the latest commit.

@@ -38,7 +38,7 @@ Use direct Google OAuth 2.0 / OpenID Connect as the primary identity provider. D
 ## Tenant isolation and database role
 
 - Tenant identity is derived from the verified session and active membership, never from client input.
-- `withTenantTransaction` sets `app.current_tenant_id` and legacy `app.tenant_id` transaction-locally. It deliberately sets `app.role` to the fixed non-privileged `tenant_member` value; a tenant membership role must never be copied into a privileged RLS GUC.
+- `withTenantTransaction` sets `app.current_tenant_id` and legacy `app.tenant_id` transaction-locally. It deliberately sets `app.role` to the fixed non-privileged `tenant_member` value; a tenant membership role must never be copied into a privileged RLS GUC. The unused generic helper that accepted `tenant_owner` or `platform_admin` as a role argument has been removed. Privileged RLS operations must use dedicated server-side authorization paths.
 - HTTP action authorization separately enforces the verified membership role: owner/manager can maintain recipes and perform business operations; cashier can perform checkout, table-state, order and settlement actions; kitchen can transition KDS items; viewer is read-only. Unknown roles fail closed. Read endpoints remain available to authenticated, entitled members.
 - The Express runtime must use a NOSUPERUSER / NOBYPASSRLS / non-owner role. The existing `pos_backup_owner` role has BYPASSRLS and must never be used by Express.
 - Migration 008 provisions `pos_neon_app`, but migrations 006–009 are not applied and the restricted runtime credential has not been configured or verified.

@@ -1,6 +1,6 @@
 # Authorization Boundary — Implementation Status
 
-**Reviewed PR head:** `ee7a898dfa44dad19fb6610945a9fc993c8d168f`
+**Reviewed PR head:** `76b1c630e7e55930b97dc7f99099cc8311632349`
 **PR #1:** Open / Draft / not merged
 **Database state:** No Neon connection, SQL, RPC, or migration executed during this review.
 
@@ -53,3 +53,14 @@ The callback does not need to take the Business advisory lock merely to create a
 ## Release statement
 
 The application source and CI checks are progressing, but strict global revocation consistency and live Neon RLS/concurrency behavior are **not yet proven**. Do not describe the authorization boundary as production-ready until the outstanding writer-path audit, deterministic synthetic integration tests, restricted-role checks, and uncertain-commit policy are complete.
+
+## Synthetic concurrency test hardening — latest checkpoint
+
+At commit `76b1c630e7e55930b97dc7f99099cc8311632349`:
+
+- Increased the opt-in integration test Business and Auth pool sizes from one to two connections. The existing advisory-lock test acquires two clients simultaneously; a one-connection pool could otherwise block while waiting for the second client before the first is released.
+- Added an opt-in Auth session row-lock test. When a pre-created synthetic active session fixture is supplied, one Auth connection holds the session row with `FOR SHARE`; a second connection attempts the logout-style UPDATE with a short PostgreSQL `lock_timeout`. The test expects SQLSTATE `55P03` and rolls back the attempted UPDATE, leaving the fixture unchanged.
+- Documented the optional `TEST_AUTH_USER_ID` and `TEST_AUTH_SESSION_TOKEN_HASH` fixture variables. The raw session token is never required or stored.
+- CI passed on the exact commit: push Staging branch checks, PR App checks, and PR Staging branch checks. The opt-in live Neon subtest is skipped in ordinary CI when its dedicated synthetic fixture variables are absent; CI success is not live concurrency proof.
+
+Remaining: the synthetic fixture subtest has not yet been executed against Neon. Membership insertion/revocation, user suspension, tenant lifecycle, subscription replacement/insertion, and concurrent OAuth callback scenarios still need deterministic coverage and writer-path coordination.

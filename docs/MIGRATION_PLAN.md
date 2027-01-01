@@ -84,3 +84,15 @@
 - Restaurant menu is now served by a dedicated tenant-scoped endpoint exposing only menu identifiers, names, item types and sale prices. It does not return retail product cost prices.
 - The UI refreshes table occupancy and kitchen queue after order creation.
 - Restaurant settlement/payment UI is not complete. Retail UI currently supports cash checkout only; external KPay/Wave Money provider integration is not implemented.
+
+
+### Restaurant bill and checkout replay hardening
+
+- Added a tenant-scoped Restaurant order-summary endpoint with billable line items, table details and settlement state.
+- Added Restaurant bill review and cash-settlement controls to the UI. Settlement uses the server-returned bill total and an active tenant warehouse; it does not expose a live payment gateway.
+- Restaurant settlement recalculates the bill from non-cancelled kitchen items plus stored discount, service charge and tax values. Cancelled kitchen items are excluded from sale lines and the settlement amount.
+- Restaurant settlement retries now compare invoice number, currency and payment lines against the already committed sale. Reusing an order's settlement key with a different payment payload is rejected.
+- Retail checkout retries now serialize on a tenant/idempotency-key advisory transaction lock and compare the stored invoice, customer, location, currency, totals, sale items and payment lines. A reused key with a different checkout payload is rejected.
+- These changes are committed on the feature branch only. They have not been type-checked or exercised against Neon in this turn. GitHub Actions did not return a workflow run for the latest commit; no CI PASS is claimed.
+- Known limitation: the current sales schema does not persist the checkout warehouse as a sale-level field. A retry with an identical sale/payment payload but a different warehouse cannot be fully fingerprint-compared for non-stock-tracked items. A future additive schema change should persist an immutable request fingerprint and warehouse ID before production use.
+- Do not apply migrations 006–008 or run settlement against real customer orders until the runtime role, OAuth, RLS and synthetic end-to-end tests are verified.

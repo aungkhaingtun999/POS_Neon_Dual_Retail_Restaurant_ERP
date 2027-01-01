@@ -130,8 +130,7 @@ export async function completeRetailCheckout(
           remaining -= take;
         }
         if (remaining > 0) throw new Error(`Insufficient stock for product ${line.productId}.`);
-        await client.query(
-          const balanceUpdate = await client.query(
+        const balanceUpdate = await client.query(
           'UPDATE public.inventory_balances SET quantity = quantity - $3, updated_at = now() WHERE tenant_id = $1 AND product_id = $2 AND warehouse_id = $4 AND quantity >= $3',
           [verifiedTenantId, line.productId, line.quantity, input.warehouseId],
         );

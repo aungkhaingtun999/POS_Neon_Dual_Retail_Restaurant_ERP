@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { withTenantTransaction } from './db.ts';
+import { assertRecipeUnitMatchesStockUnit } from './recipeValidation.ts';
 
 export interface RecipeIngredientInput {
   ingredientProductId: string;
@@ -45,9 +46,7 @@ export async function saveRestaurantRecipe(
       }
       // Recipe quantities are consumed directly from inventory; until an explicit
       // unit-conversion model exists, require the recipe and stock base units to match.
-      if (String(result.rows[0].unit).trim().toUpperCase() !== ingredient.unit.trim().toUpperCase()) {
-        throw new Error('Recipe ingredient unit must match the product stock unit.');
-      }
+      assertRecipeUnitMatchesStockUnit(ingredient.unit, result.rows[0].unit);
     }
 
     const current = await client.query(
@@ -109,9 +108,7 @@ export async function consumeRestaurantRecipeIngredientsInTransaction(
 
   const consumed: Array<{ ingredientProductId: string; quantity: number; unitCost: number }> = [];
   for (const [index, ingredient] of ingredients.rows.entries()) {
-    if (String(ingredient.recipe_unit).trim().toUpperCase() !== String(ingredient.stock_unit).trim().toUpperCase()) {
-      throw new Error(`Recipe unit mismatch for ingredient ${ingredient.name}; update the recipe before settlement.`);
-    }
+    assertRecipeUnitMatchesStockUnit(ingredient.recipe_unit, ingredient.stock_unit);
     if (!ingredient.track_stock) continue;
     const required = Number(ingredient.qty) * menuQuantity / Number(recipe.yield_qty);
     let remaining = required;

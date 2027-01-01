@@ -31,16 +31,18 @@ Use direct Google OAuth 2.0 / OpenID Connect as the primary identity provider. D
 - Session token: opaque random token; only its hash is stored.
 - Cookie: HttpOnly, host-only, SameSite=Lax; Secure in production.
 - Expiry and revocation are checked server-side.
-- **Remaining:** explicit Origin-based CSRF protection for state-changing endpoints and rate limiting for OAuth start/callback and sign-in attempts. SameSite=Lax alone does not complete the CSRF/rate-limit requirement.
+- State-changing API methods now require an exact Origin match against `APP_ORIGIN`; production startup fails closed if the configured origin is missing or malformed.
+- OAuth start and callback use shared PostgreSQL fixed-window rate limits. Client addresses are persisted only as HMAC-derived identifiers; the HMAC key and trusted proxy hop count must be configured out-of-band.
 - Never log OAuth tokens, cookies, secrets, or full IP addresses.
 
 ## Tenant isolation and database role
 
 - Tenant identity is derived from the verified session and active membership, never from client input.
-- `withTenantTransaction` sets `app.current_tenant_id` and legacy `app.tenant_id` transaction-locally. It sets `app.role` to the fixed non-privileged `tenant_member` value.
+- `withTenantTransaction` sets `app.current_tenant_id` and legacy `app.tenant_id` transaction-locally. It deliberately sets `app.role` to the fixed non-privileged `tenant_member` value; a tenant membership role must never be copied into a privileged RLS GUC.
+- HTTP action authorization separately enforces the verified membership role: owner/manager can maintain recipes and perform business operations; cashier can perform checkout, table-state, order and settlement actions; kitchen can transition KDS items; viewer is read-only. Unknown roles fail closed. Read endpoints remain available to authenticated, entitled members.
 - The Express runtime must use a NOSUPERUSER / NOBYPASSRLS / non-owner role. The existing `pos_backup_owner` role has BYPASSRLS and must never be used by Express.
 - Migration 008 provisions `pos_neon_app`, but migrations 006–009 are not applied and the restricted runtime credential has not been configured or verified.
-- Auth tables created by migrations 006–007 do not currently have RLS. Migration 008's broad table grants therefore need further least-privilege review before production.
+- Auth tables created by migrations 006–007 do not currently have RLS, so they are isolated through a separate server-only `pos_neon_auth` identity. Migration 008 excludes all auth tables and the auth audit sequence from `pos_neon_app` grants; migration 010 grants the auth role only the operations used by the server.
 - Cross-tenant negative tests using the restricted runtime role remain outstanding.
 
 ## Subscription gate
@@ -59,9 +61,25 @@ Google OAuth and tenant middleware are implemented in code but are not yet produ
 - Production startup verifies the connected role names, NOSUPERUSER/NOBYPASSRLS/NOCREATEROLE/NOINHERIT flags, no public table ownership, and expected/forbidden SELECT privileges.
 - OAuth start/callback use shared PostgreSQL fixed-window rate limits. Client IPs are stored only as HMAC-derived bucket identifiers. Configure AUTH_RATE_LIMIT_HMAC_KEY with a high-entropy secret and TRUST_PROXY_HOPS for the actual proxy chain.
 - State-changing API requests require an exact Origin match with APP_ORIGIN. Production startup fails closed when APP_ORIGIN is absent.
-- Migration 010 defines the auth role and rate-limit storage but is not applied. The separate credential must be provisioned out-of-band. No live role isolation, OAuth CSRF, or rate-limit integration test has been completed yet.
+- Migration 010 defines the auth role and rate-limit storage but is not applied. The separate credential must be provisioned out-of-band. Unit tests cover the pure role policy, Origin comparison, and rate-limit key behavior; no live role isolation, OAuth, CSRF middleware, or rate-limit database integration test has been completed yet.
 
 
 ## OAuth callback transaction handling
 
 The callback now consumes the single-use state row in a short database transaction and commits before contacting Google's token endpoint. This avoids holding a PostgreSQL row lock during an external network request. Token verification is followed by a separate transaction for user/membership/owner/session writes. Database connection failures return a controlled service-unavailable response.
+
+
+## Tenant action authorization
+
+The active membership role is checked on each protected business action after session and subscription validation. The current route policy is:
+
+| Action | Allowed tenant roles |
+| --- | --- |
+| Retail checkout | owner, manager, cashier |
+| Restaurant table-state changes | owner, manager, cashier |
+| Restaurant order creation and settlement | owner, manager, cashier |
+| Kitchen item status transitions | owner, manager, kitchen |
+| Recipe create/update | owner, manager |
+| Existing read endpoints | all active tenant roles |
+
+The `app.role` RLS context remains a fixed non-privileged value and is not set from the membership role. This prevents a client or membership record from implicitly granting privileged RLS policy context. Role middleware rejects missing and unknown role values. The role policy has unit tests; HTTP route-level tests and end-to-end authorization tests remain to be added.

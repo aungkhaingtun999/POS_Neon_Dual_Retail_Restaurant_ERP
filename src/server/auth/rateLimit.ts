@@ -27,7 +27,7 @@ export function createAuthRateLimiter(
       bucketKey = createRateLimitBucketKey(bucket, req.ip || 'unknown', secret);
       const result = await getAuthPool().query(
         `INSERT INTO public.auth_rate_limits(bucket_key,window_started_at,request_count,expires_at)
-         VALUES ($1,now(),1,now()+($3 * interval '1 second'))
+         VALUES ($1,now(),1,now()+($3::int * interval '1 second'))
          ON CONFLICT (bucket_key) DO UPDATE SET
            request_count = CASE
              WHEN auth_rate_limits.window_started_at <= now()-($3 * interval '1 second') THEN 1

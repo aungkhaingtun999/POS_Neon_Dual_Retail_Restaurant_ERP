@@ -137,8 +137,13 @@ authRouter.get('/google/callback', async (req, res) => {
       ? await db.query(
           `INSERT INTO public.platform_owner_authorizations(user_id,status,granted_at)
            VALUES ($1,'active',now())
-           ON CONFLICT (user_id) DO UPDATE SET status='active',revoked_at=NULL
-           RETURNING id`,
+           ON CONFLICT (user_id) DO NOTHING`,
+          [user.id],
+        )
+      : { rowCount: 0, rows: [] };
+    const ownerStatus = owner
+      ? await db.query(
+          `SELECT id FROM public.platform_owner_authorizations WHERE user_id=$1 AND status='active'`,
           [user.id],
         )
       : { rowCount: 0, rows: [] };
@@ -149,7 +154,7 @@ authRouter.get('/google/callback', async (req, res) => {
        WHERE tm.user_id=$1 AND tm.status='active' AND t.status::text NOT IN ('suspended','deleted','disabled')`,
       [user.id],
     );
-    const ownerAuthorized = ownerResult.rowCount === 1;
+    const ownerAuthorized = ownerResult.rowCount === 1 || ownerStatus.rowCount === 1;
     if (!ownerAuthorized && membership.rowCount === 0) {
       await db.query(
         `INSERT INTO public.auth_audit_events(user_id,event_type,details)

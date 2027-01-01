@@ -24,11 +24,15 @@ export function sessionCookie(token: string, maxAgeSeconds: number): string {
   if (!token || !Number.isInteger(maxAgeSeconds) || maxAgeSeconds <= 0) {
     throw new Error('Invalid session cookie parameters.');
   }
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  return `__Host-pos_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
+  const production = process.env.NODE_ENV === 'production';
+  const name = production ? '__Host-pos_session' : 'pos_session';
+  const secure = production ? '; Secure' : '';
+  return `${name}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
 }
 
 export function clearSessionCookie(): string {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  return `__Host-pos_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+  const production = process.env.NODE_ENV === 'production';
+  const name = production ? '__Host-pos_session' : 'pos_session';
+  const secure = production ? '; Secure' : '';
+  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }

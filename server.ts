@@ -1,15 +1,39 @@
 import 'dotenv/config';
 import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer as createViteServer } from 'vite';
 import { healthRouter } from './src/server/healthRouter.ts';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
+const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use('/api/health', healthRouter);
-app.get('/api/*', (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
+app.use('/api/*', (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 
-app.listen(port, '0.0.0.0', () => {
-  console.log(`POS Neon ERP API listening on port ${port}`);
+async function start() {
+  if (process.env.NODE_ENV === 'production') {
+    const distDir = path.join(rootDir, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => res.sendFile(path.join(distDir, 'index.html')));
+  } else {
+    const vite = await createViteServer({
+      configFile: path.join(rootDir, 'vite.config.ts'),
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`POS Neon ERP is running on port ${port}`);
+  });
+}
+
+start().catch((error) => {
+  console.error('Application startup failed:', error instanceof Error ? error.message : 'Unknown error');
+  process.exitCode = 1;
 });

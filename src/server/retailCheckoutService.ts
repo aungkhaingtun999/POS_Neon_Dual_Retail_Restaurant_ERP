@@ -41,9 +41,9 @@ function money(value: number, field: string): number {
  * Completes a retail checkout atomically.
  *
  * tenantId MUST come from a server-verified authenticated principal, never from
- * a request body/header supplied by the browser. RLS is additionally enforced
- * by withTenantTransaction(). This service intentionally does not expose a route
- * until a trusted authentication provider is integrated.
+ * a request body/header supplied by the browser. The transaction boundary
+ * revalidates the exact session, active membership, operation role and current
+ * subscription entitlement while holding the per-user coordination lock.
  */
 export async function completeRetailCheckout(
   principal: AuthorizationPrincipal,

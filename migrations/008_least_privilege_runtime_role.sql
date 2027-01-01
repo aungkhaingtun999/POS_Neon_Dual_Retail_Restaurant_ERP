@@ -19,6 +19,12 @@ GRANT USAGE ON SCHEMA public TO pos_neon_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO pos_neon_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pos_neon_app;
 
+-- The catalog inspection confirms gl_accounts is a global chart-of-accounts
+-- reference table (no tenant_id; account_code is its primary key). Runtime
+-- services may read it, but must not mutate the shared chart.
+REVOKE INSERT, UPDATE, DELETE ON TABLE public.gl_accounts FROM pos_neon_app;
+GRANT SELECT ON TABLE public.gl_accounts TO pos_neon_app;
+
 -- Do not grant CREATE on schema, membership in owner roles, or BYPASSRLS.
 COMMIT;
 

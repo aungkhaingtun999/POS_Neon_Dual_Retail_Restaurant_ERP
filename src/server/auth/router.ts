@@ -91,7 +91,11 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
   let nonceHash: string;
   // Consume the OAuth state in a short transaction before contacting Google.
   // Never hold a PostgreSQL row lock across an external network request.
-  const stateClient = await authDatabase.connect();
+  const stateClient = await authDatabase.connect().catch(() => null);
+  if (!stateClient) {
+    res.status(503).json({ error: 'Authentication service unavailable.' });
+    return;
+  }
   try {
     await stateClient.query('BEGIN');
     const tx = await stateClient.query(
@@ -126,27 +130,32 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
     stateClient.release();
   }
 
-  let payload;
+  let payload: NonNullable<ReturnType<Awaited<ReturnType<OAuth2Client['verifyIdToken']>>['getPayload']>>;
   try {
     const tokens = await oauth.getToken(code);
     if (!tokens.tokens.id_token) throw new Error('Missing Google ID token.');
     const ticket = await oauth.verifyIdToken({ idToken: tokens.tokens.id_token, audience: clientId });
-    payload = ticket.getPayload();
-    if (!payload?.sub || payload.email_verified !== true || !payload.email) {
+    const verifiedPayload = ticket.getPayload();
+    if (!verifiedPayload?.sub || verifiedPayload.email_verified !== true || !verifiedPayload.email) {
       throw new Error('Google identity is not verified.');
     }
-    if (!payload.nonce || sha256(payload.nonce) !== nonceHash) {
+    if (!verifiedPayload.nonce || sha256(verifiedPayload.nonce) !== nonceHash) {
       throw new Error('Google nonce validation failed.');
     }
     if (typeof req.query.nonce === 'string') {
       throw new Error('Unexpected nonce query parameter.');
     }
+    payload = verifiedPayload;
   } catch {
     res.status(401).json({ error: 'Google sign-in was rejected. Please restart sign-in.' });
     return;
   }
 
-  const db = await authDatabase.connect();
+  const db = await authDatabase.connect().catch(() => null);
+  if (!db) {
+    res.status(503).json({ error: 'Authentication service unavailable.' });
+    return;
+  }
   try {
     await db.query('BEGIN');
     const userResult = await db.query(

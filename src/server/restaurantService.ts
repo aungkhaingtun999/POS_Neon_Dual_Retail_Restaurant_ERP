@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { withTenantTransaction } from './db.ts';
+import { validateRestaurantOrderHeader } from './restaurantValidation.ts';
 
 export type RestaurantOrderType = 'dine_in' | 'takeaway' | 'delivery' | 'qr_order';
 export type KitchenItemStatus = 'pending' | 'preparing' | 'ready' | 'served' | 'cancelled';
@@ -38,11 +39,7 @@ export async function createRestaurantOrder(
 ): Promise<{ orderId: string; orderNo: string; total: string }> {
   if (!verifiedTenantId) throw new Error('Verified tenant context is required.');
   if (!input.orderNo?.trim() || !input.items?.length) throw new Error('Order number and items are required.');
-  if (!['dine_in', 'takeaway', 'delivery', 'qr_order'].includes(input.orderType)) throw new Error('Unsupported restaurant order type.');
-  if (input.source && !['pos', 'qr', 'grabfood', 'foodpanda', 'web'].includes(input.source)) throw new Error('Unsupported restaurant order source.');
-  if (!Number.isInteger(input.guestCount ?? 1) || (input.guestCount ?? 1) < 1) throw new Error('Guest count must be a positive whole number.');
-  if (input.orderType === 'dine_in' && !input.tableId) throw new Error('Dine-in order requires a table.');
-  if (input.orderType !== 'dine_in' && input.tableId) throw new Error('Only dine-in orders may reserve a restaurant table.');
+  validateRestaurantOrderHeader(input);
 
   const lines = input.items.map((item) => {
     if (!item.productId || !Number.isFinite(item.quantity) || item.quantity <= 0) {

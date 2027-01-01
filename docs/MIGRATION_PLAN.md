@@ -166,3 +166,10 @@
 - No server-side purchase receiving, refund processing/stock return, stock adjustment, or warehouse transfer writer route/service is currently present. Inventory batch `source_type` values in migration 005 do not imply those workflows are implemented.
 - These workflows remain out of the current stock-writer lock-order audit scope until implemented. Before any is added, it must use tenant-scoped transactions, atomic batch/balance/ledger updates, idempotency, and the same globally stable product-first lock ordering; transfer operations must also define a consistent source/destination warehouse lock order.
 - Latest exact-HEAD CI for `07f94761f1413d10ce5fa91f9113f1e3b023d205` passed: Staging branch checks (PR), App checks (PR), and Staging branch checks (push). This does not replace live Neon concurrency or RLS tests.
+
+
+### Restaurant recipe quantity precision — 2027-01-02
+- Source audit found recipe ingredient consumption calculated as a floating-point ratio even though inventory batches, balances and stock movement quantities are stored at three decimal places. A ratio such as 1 ÷ 3 could therefore be deducted using an unrounded JavaScript value while PostgreSQL independently rounds each persisted numeric value.
+- Added exact integer-thousandths arithmetic with positive half-up rounding to the inventory precision. Settlement consumption and the recipe estimate now share the same calculation; values that round below 0.001 are rejected instead of silently consuming zero stock.
+- Added focused unit tests for repeating ratios, half-up rounding, below-precision values and invalid precision.
+- This is a source-level correction. It has not been tested against live Neon numeric columns or concurrent transactions; exact-HEAD CI is still required. No migration or Neon SQL was executed.

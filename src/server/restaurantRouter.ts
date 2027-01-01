@@ -20,7 +20,7 @@ restaurantRouter.get('/menu', async (req, res) => {
   try {
     const result = await withTenantTransaction(tenant.tenantId, (client) =>
       client.query(
-        `SELECT id,sku,name,item_type,sale_price::text AS sale_price
+        `SELECT id,sku,name,item_type AS itemType,sale_price::text AS salePrice
            FROM public.products
           WHERE tenant_id=$1 AND is_active=true AND item_type IN ('menu','both')
           ORDER BY name,id LIMIT 200`,

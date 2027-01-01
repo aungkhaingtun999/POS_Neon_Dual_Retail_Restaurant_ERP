@@ -5,6 +5,8 @@ type User = { id:string; email:string };
 type Product = { id:string; sku:string; barcode:string|null; name:string; itemType:string; unit:string; salePrice:string; costPrice:string; trackStock:boolean; isActive:boolean; categoryId:string|null };
 type Table = { id:string; code:string; name:string; zone:string; seats:number; status:string; activeOrderId:string|null };
 type Panel = 'retail'|'restaurant';
+type Warehouse = {id:string;name:string;code:string;is_default:boolean};
+type CartLine = {product:Product;quantity:number};
 
 async function api<T>(url:string, init?:RequestInit):Promise<T> {
   const response = await fetch(url,{ credentials:'same-origin', headers:{'Content-Type':'application/json',...(init?.headers??{})},...init });
@@ -25,6 +27,10 @@ export default function App() {
   const [search,setSearch] = useState('');
   const [loading,setLoading] = useState(false);
   const [message,setMessage] = useState('');
+  const [warehouses,setWarehouses] = useState<Warehouse[]>([]);
+  const [warehouseId,setWarehouseId] = useState('');
+  const [cart,setCart] = useState<CartLine[]>([]);
+  const [checkoutBusy,setCheckoutBusy] = useState(false);
 
   const checkDatabase = useCallback(async () => {
     setChecking(true);
@@ -47,6 +53,9 @@ export default function App() {
       if(panel==='retail') {
         const result=await api<{products:Product[]}>(`/api/retail/products?limit=100&search=${encodeURIComponent(search)}`);
         setProducts(result.products);
+        const stock=await api<{warehouses:Warehouse[]}>('/api/retail/warehouses');
+        setWarehouses(stock.warehouses);
+        setWarehouseId(current=>current||stock.warehouses.find(w=>w.is_default)?.id||stock.warehouses[0]?.id||'');
       } else {
         const result=await api<{tables:Table[]}>(`/api/restaurant/tables`);
         setTables(result.tables);
@@ -54,6 +63,28 @@ export default function App() {
     } catch(error) { setMessage(error instanceof Error?error.message:'Unable to load workspace.'); }
     finally { setLoading(false); }
   },[user,panel,search]);
+
+
+  function addToCart(product:Product) {
+    setCart(current=>{const found=current.find(line=>line.product.id===product.id);return found?current.map(line=>line.product.id===product.id?{...line,quantity:line.quantity+1}:line):[...current,{product,quantity:1}];});
+  }
+  const cartTotal=cart.reduce((sum,line)=>sum+Number(line.product.salePrice)*line.quantity,0);
+  async function checkout() {
+    if(!warehouseId||!cart.length) {setMessage('Select an active warehouse and add products first.');return;}
+    setCheckoutBusy(true);setMessage('');
+    try {
+      const result=await api<{invoiceNo:string;grandTotal:string}>('/api/retail/checkout',{method:'POST',body:JSON.stringify({
+        invoiceNo:`POS-${new Date().toISOString().replace(/[-:TZ.]/g,'').slice(0,14)}`,
+        idempotencyKey:crypto.randomUUID(),currency:'MMK',warehouseId,
+        lines:cart.map(line=>({productId:line.product.id,quantity:line.quantity,unitPrice:Number(line.product.salePrice),discountAmount:0})),
+        payments:[{method:'cash',amount:Number(cartTotal.toFixed(2))}],
+      })});
+      setMessage(`Checkout complete: ${result.invoiceNo} · ${Number(result.grandTotal).toLocaleString()} MMK`);
+      setCart([]);
+      await loadWorkspace();
+    } catch(error) {setMessage(error instanceof Error?error.message:'Checkout failed.');}
+    finally {setCheckoutBusy(false);}
+  }
 
   useEffect(()=>{void checkDatabase();void checkSession();},[checkDatabase,checkSession]);
   useEffect(()=>{if(user) void loadWorkspace();},[user,panel,loadWorkspace]);
@@ -96,7 +127,17 @@ export default function App() {
       {!user?<p className="workspace-empty">Sign in with Google to access an approved tenant workspace. Verified identity alone does not grant tenant access.</p>
       :loading?<p className="workspace-empty">Loading secure tenant data…</p>
       :message?<p className="workspace-error">{message}</p>
-      :panel==='retail'?<div className="data-list">{products.length?products.map(product=><article className="data-row" key={product.id}><div><strong>{product.name}</strong><small>{product.sku||product.barcode||product.itemType}</small></div><strong>{Number(product.salePrice??0).toLocaleString()} MMK</strong></article>):<p className="workspace-empty">No active products found for this tenant.</p>}</div>
+      :panel==='retail'?<>
+        <div className="retail-layout">
+          <div className="data-list product-list">{products.length?products.map(product=><article className="data-row product-row" key={product.id}><div><strong>{product.name}</strong><small>{product.sku||product.barcode||product.itemType}</small></div><strong>{Number(product.salePrice??0).toLocaleString()} MMK</strong><button onClick={()=>addToCart(product)}>Add</button></article>):<p className="workspace-empty">No active products found for this tenant.</p>}</div>
+          <aside className="cart-panel"><h3>Current sale</h3><label>Warehouse<select value={warehouseId} onChange={event=>setWarehouseId(event.target.value)}><option value="">Select warehouse</option>{warehouses.map(w=><option key={w.id} value={w.id}>{w.name} ({w.code})</option>)}</select></label>
+            {cart.length?cart.map(line=><div className="cart-line" key={line.product.id}><span>{line.product.name}<small>{line.quantity} × {Number(line.product.salePrice).toLocaleString()}</small></span><strong>{(line.quantity*Number(line.product.salePrice)).toLocaleString()}</strong><button className="remove-button" onClick={()=>setCart(current=>current.filter(x=>x.product.id!==line.product.id))}>×</button></div>):<p className="workspace-empty">Add products to start a sale.</p>}
+            <div className="cart-total"><span>Total</span><strong>{cartTotal.toLocaleString()} MMK</strong></div>
+            <button className="checkout-button" disabled={checkoutBusy||!cart.length||!warehouseId} onClick={()=>void checkout()}>{checkoutBusy?'Processing…':'Complete cash checkout'}</button>
+            <small className="cart-note">Cash payment · MMK · Server verifies current prices and stock before committing.</small>
+          </aside>
+        </div>
+      </>
       :<div className="table-grid">{tables.length?tables.map(table=><article className="table-tile" key={table.id}><strong>{table.name||table.code}</strong><small>{table.zone} · {table.seats} seats</small><span className={`table-status ${table.status}`}>{table.status}</span></article>):<p className="workspace-empty">No active restaurant tables found for this tenant.</p>}</div>}
     </section>
     <footer>Independent Neon edition · Original Firebase application remains separate</footer>

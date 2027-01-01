@@ -286,3 +286,25 @@ Next implementation gate: introduce a transaction authorization context that
 requires both an `AuthorizationPrincipal` and a server-defined
 `TenantOperation`; then implement and test the coordination lock and exact
 session/membership revalidation before migrating business operations.
+
+
+## Implementation checkpoint — advisory-lock primitive
+
+At feature-branch commit `aeab9ae30f4859f0335d6fdc79a158872eab009d`:
+
+- Added a deterministic SHA-256-derived, namespaced signed 64-bit key for an
+  immutable user ID and a helper that calls
+  `pg_catalog.pg_advisory_xact_lock` on the caller's Business transaction.
+- Added unit tests for stable key derivation, invalid identities, and the
+  transaction-scoped lock SQL call.
+- Business runtime startup verification now checks EXECUTE privilege for
+  `pg_advisory_xact_lock(bigint)` and fails closed if the privilege is absent.
+- This check is source-level only until startup is run against the actual
+  restricted `pos_neon_app` role on a dedicated synthetic Neon test branch.
+  No Neon connection, SQL, or migration was run for this change.
+- The lock primitive is not yet wired into tenant transactions, logout, OAuth,
+  or authorization mutation paths. It is not yet a revocation guarantee.
+
+The next unit must add transaction-time Auth-pool revalidation while holding
+this Business lock, with explicit action-role and database-time entitlement
+checks, then prove the lock ordering with two-pool concurrency tests.

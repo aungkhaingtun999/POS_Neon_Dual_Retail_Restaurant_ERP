@@ -81,3 +81,16 @@ The existing migration 005 schema already enforces `UNIQUE (tenant_id, order_no)
 Added pure unit tests for matching payloads despite item/object-key order differences, changed header fields, changed quantity/modifiers, and different item sets. These tests do not constitute a live Neon concurrency test; the advisory-lock/unique-constraint behavior still requires the dedicated synthetic Neon integration environment.
 
 The change is on the Staging feature branch only. No Neon SQL, RPC, migration, or production deployment was performed.
+
+## Business COMMIT / Auth cleanup ambiguity — latest correction
+
+The protected tenant transaction no longer commits the read-only Auth transaction after the Business transaction commits. The Auth transaction exists to hold exact session/user/membership `FOR SHARE` locks until the Business COMMIT; after that commit, it is now rolled back solely to release those locks.
+
+- If Auth ROLLBACK succeeds, the Auth client is returned normally to its pool.
+- If Auth ROLLBACK cannot be confirmed, the Auth client is destroyed with `release(true)` so PostgreSQL closes the connection and releases its locks.
+- A cleanup failure after a successful Business COMMIT is not propagated as an application failure, avoiding a false "operation failed" response for work already committed.
+- Unit tests cover normal rollback and forced connection destruction on cleanup failure.
+
+This removes the specific post-Business-COMMIT read-only Auth COMMIT failure mode. It does **not** eliminate ambiguity when the Business COMMIT command itself is sent but its acknowledgement is lost. That case still requires durable idempotency/reconciliation for each write route and, where necessary, explicit "outcome unknown" response semantics. Do not claim exactly-once behavior for routes that have not been audited.
+
+The change is Staging feature-branch only. CI is pending for the new commits; no Neon SQL, RPC, migration, or production deployment was performed.

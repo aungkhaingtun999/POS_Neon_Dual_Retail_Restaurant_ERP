@@ -62,3 +62,15 @@ The runtime role must not mutate this shared chart. Migration 008 now explicitly
 2. Do not enable business APIs against production until `pos_neon_app` is provisioned and its role flags, table grants, and cross-tenant read/write behavior are verified.
 3. Review the broad auth-table grants and add explicit CSRF and rate limiting before production.
 4. Keep migrations 006–009 unapplied until reviewed and explicitly authorized.
+
+
+## Dedicated authentication runtime isolation — 2027-01-01 continuation
+
+- Added a separate AUTH_DATABASE_URL pool. Authentication routes and session/membership middleware use this pool; there is deliberately no fallback to DATABASE_URL.
+- Migration 008 now excludes app_users, tenant_memberships, auth_sessions, auth_audit_events, platform_owner_authorizations, auth_oauth_transactions, and auth_rate_limits from pos_neon_app table grants. It also excludes the auth audit sequence.
+- Migration 010 creates pos_neon_auth with NOSUPERUSER, NOBYPASSRLS, NOCREATEROLE and NOINHERIT; it revokes auth-table privileges from pos_neon_app and grants only the operations currently needed by the auth server.
+- OAuth start and callback now use an atomic PostgreSQL fixed-window limiter with HMAC-obscured client identifiers. The shared DB counter works across application instances; AUTH_RATE_LIMIT_HMAC_KEY must be configured out-of-band.
+- Unsafe API methods require an exact Origin match against APP_ORIGIN. Production startup fails closed if APP_ORIGIN is missing.
+- Production startup now verifies both connected database roles, role flags, absence of public table ownership, and expected/forbidden table SELECT privileges before listening.
+- Migrations 006–010 remain unapplied. AUTH_DATABASE_URL and AUTH_RATE_LIMIT_HMAC_KEY have not been provisioned. Live role/grant negative tests are still required before either runtime identity is enabled.
+- TRUST_PROXY_HOPS must match the actual trusted reverse-proxy topology; incorrect values can weaken IP-based rate limiting.

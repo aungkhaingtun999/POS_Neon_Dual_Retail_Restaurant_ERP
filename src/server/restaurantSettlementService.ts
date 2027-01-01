@@ -113,6 +113,28 @@ export async function settleRestaurantOrder(
     const paid = money(payments.reduce((sum, payment) => sum + payment.amount, 0));
     if (paid !== total) throw new Error('Payment total must exactly match the current billable order total.');
 
+    // Pre-lock every recipe ingredient product in one stable global order before
+    // any FIFO batch or inventory-balance row is locked. Retail Checkout follows
+    // the same product-first protocol, preventing cross-flow lock-order cycles.
+    const menuProductIds = items.rows.map(item => item.product_id);
+    await client.query(
+      `SELECT p.id
+         FROM public.products p
+        WHERE p.tenant_id = $1
+          AND p.id IN (
+            SELECT ri.ingredient_product_id
+              FROM public.recipes r
+              JOIN public.recipe_ingredients ri
+                ON ri.tenant_id = r.tenant_id AND ri.recipe_id = r.id
+             WHERE r.tenant_id = $1
+               AND r.menu_product_id = ANY($2::text[])
+               AND r.is_active = true
+          )
+        ORDER BY p.id
+        FOR SHARE OF p`,
+      [verifiedTenantId, menuProductIds],
+    );
+
     const saleId = randomUUID();
     const itemCosts = new Map<string, number>();
     for (const [index, item] of items.rows.entries()) {

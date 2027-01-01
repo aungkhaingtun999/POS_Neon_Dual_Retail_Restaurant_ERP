@@ -1,0 +1,197 @@
+import { Router, type Request } from 'express';
+import { OAuth2Client } from 'google-auth-library';
+import { createHash, randomBytes } from 'node:crypto';
+import { pool } from '../db.ts';
+import { clearSessionCookie, createOpaqueToken, hashToken, sessionCookie } from './security.ts';
+
+export const authRouter = Router();
+
+const COOKIE_NAME = process.env.NODE_ENV === 'production' ? '__Host-pos_oauth_state' : 'pos_oauth_state';
+const SESSION_COOKIE_NAME = process.env.NODE_ENV === 'production' ? '__Host-pos_session' : 'pos_session';
+const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+const redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI;
+const oauth = clientId && clientSecret && redirectUri
+  ? new OAuth2Client(clientId, clientSecret, redirectUri)
+  : null;
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function readCookie(req: Request, name: string): string | null {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() === name) {
+      try { return decodeURIComponent(part.slice(index + 1).trim()); } catch { return null; }
+    }
+  }
+  return null;
+}
+
+function cookie(name: string, value: string, maxAge: number): string {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
+function clearCookie(name: string): string {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+}
+
+function configuredOwnerSubjects(): Set<string> {
+  return new Set((process.env.PLATFORM_OWNER_GOOGLE_SUBS ?? '')
+    .split(',').map((value) => value.trim()).filter(Boolean));
+}
+
+authRouter.get('/google/start', async (_req, res) => {
+  if (!oauth || !clientId) {
+    res.status(503).json({ error: 'Google sign-in is not configured on this server.' });
+    return;
+  }
+  const state = randomBytes(32).toString('base64url');
+  const nonce = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + 5 * 60_000);
+  try {
+    await pool.query(
+      `INSERT INTO public.auth_oauth_transactions(state_hash,nonce_hash,expires_at)
+       VALUES ($1,$2,$3)`,
+      [sha256(state), sha256(nonce), expiresAt],
+    );
+    res.setHeader('Set-Cookie', cookie(COOKIE_NAME, state, 300));
+    res.redirect(oauth.generateAuthUrl({
+      scope: ['openid', 'email', 'profile'],
+      response_type: 'code',
+      state,
+      nonce,
+      prompt: 'select_account',
+      access_type: 'online',
+    }));
+  } catch {
+    res.status(503).json({ error: 'Unable to start secure Google sign-in.' });
+  }
+});
+
+authRouter.get('/google/callback', async (req, res) => {
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const stateCookie = readCookie(req, COOKIE_NAME);
+  res.setHeader('Set-Cookie', clearCookie(COOKIE_NAME));
+  if (!oauth || !clientId || !state || !code || !stateCookie || state !== stateCookie) {
+    res.status(400).json({ error: 'Google sign-in could not be verified. Please restart sign-in.' });
+    return;
+  }
+
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    const tx = await db.query(
+      `SELECT nonce_hash FROM public.auth_oauth_transactions
+       WHERE state_hash=$1 AND consumed_at IS NULL AND expires_at > now()
+       FOR UPDATE`,
+      [sha256(state)],
+    );
+    if (!tx.rowCount) {
+      await db.query('ROLLBACK');
+      res.status(400).json({ error: 'Sign-in request expired or was already used.' });
+      return;
+    }
+
+    const tokens = await oauth.getToken(code);
+    if (!tokens.tokens.id_token) throw new Error('Missing Google ID token.');
+    const ticket = await oauth.verifyIdToken({ idToken: tokens.tokens.id_token, audience: clientId });
+    const payload = ticket.getPayload();
+    if (!payload?.sub || payload.email_verified !== true || !payload.email) {
+      throw new Error('Google identity is not verified.');
+    }
+    const nonce = typeof req.query.nonce === 'string' ? req.query.nonce : '';
+    // The nonce is bound to the authorization request; recover it from the verified ID token.
+    if (!payload.nonce || sha256(payload.nonce) !== tx.rows[0].nonce_hash) {
+      throw new Error('Google nonce validation failed.');
+    }
+    if (nonce) throw new Error('Unexpected nonce query parameter.');
+
+    await db.query(
+      `UPDATE public.auth_oauth_transactions SET consumed_at=now()
+       WHERE state_hash=$1 AND consumed_at IS NULL`,
+      [sha256(state)],
+    );
+    const userResult = await db.query(
+      `INSERT INTO public.app_users(google_sub,email,email_verified,display_name,avatar_url,last_login_at)
+       VALUES ($1,$2,true,$3,$4,now())
+       ON CONFLICT (google_sub) DO UPDATE SET
+         email=EXCLUDED.email,email_verified=true,display_name=EXCLUDED.display_name,
+         avatar_url=EXCLUDED.avatar_url,last_login_at=now(),updated_at=now()
+       WHERE public.app_users.status='active'
+       RETURNING id,google_sub,email,status`,
+      [payload.sub, payload.email, payload.name ?? null, payload.picture ?? null],
+    );
+    if (!userResult.rowCount) throw new Error('This account is not active.');
+
+    const user = userResult.rows[0];
+    const owner = configuredOwnerSubjects().has(user.google_sub);
+    const ownerResult = owner
+      ? await db.query(
+          `INSERT INTO public.platform_owner_authorizations(user_id,status,granted_at)
+           VALUES ($1,'active',now())
+           ON CONFLICT (user_id) DO UPDATE SET status='active',revoked_at=NULL
+           RETURNING id`,
+          [user.id],
+        )
+      : { rowCount: 0, rows: [] };
+    const membership = await db.query(
+      `SELECT tm.tenant_id,tm.role,t.status AS tenant_status
+       FROM public.tenant_memberships tm
+       JOIN public.tenants t ON t.tenant_id=tm.tenant_id
+       WHERE tm.user_id=$1 AND tm.status='active' AND t.status::text NOT IN ('suspended','deleted','disabled')`,
+      [user.id],
+    );
+    const ownerAuthorized = ownerResult.rowCount === 1;
+    if (!ownerAuthorized && membership.rowCount === 0) {
+      await db.query(
+        `INSERT INTO public.auth_audit_events(user_id,event_type,details)
+         VALUES ($1,'membership_access_denied','{"reason":"no_active_membership"}'::jsonb)`,
+        [user.id],
+      );
+      await db.query('COMMIT');
+      res.status(403).json({ error: 'Identity verified, but App Owner approval or active tenant membership is required.' });
+      return;
+    }
+
+    const rawSession = createOpaqueToken();
+    const ttl = Math.min(Math.max(Number(process.env.AUTH_SESSION_TTL_SECONDS ?? 28800), 300), 86400);
+    await db.query(
+      `INSERT INTO public.auth_sessions(user_id,session_token_hash,expires_at)
+       VALUES ($1,$2,now()+($3 * interval '1 second'))`,
+      [user.id, hashToken(rawSession), ttl],
+    );
+    await db.query(
+      `INSERT INTO public.auth_audit_events(user_id,event_type,details)
+       VALUES ($1,'google_login_succeeded',$2::jsonb)`,
+      [user.id, JSON.stringify({ ownerAuthorized, activeMembershipCount: membership.rowCount })],
+    );
+    await db.query('COMMIT');
+    res.setHeader('Set-Cookie', sessionCookie(rawSession, ttl));
+    res.redirect('/auth/complete');
+  } catch {
+    await db.query('ROLLBACK').catch(() => undefined);
+    res.status(401).json({ error: 'Google sign-in was rejected. Please restart sign-in.' });
+  } finally {
+    db.release();
+  }
+});
+
+authRouter.post('/logout', async (req, res) => {
+  const token = readCookie(req, SESSION_COOKIE_NAME);
+  if (token) {
+    await pool.query(
+      'UPDATE public.auth_sessions SET revoked_at=now() WHERE session_token_hash=$1 AND revoked_at IS NULL',
+      [hashToken(token)],
+    ).catch(() => undefined);
+  }
+  res.setHeader('Set-Cookie', clearSessionCookie());
+  res.status(204).end();
+});

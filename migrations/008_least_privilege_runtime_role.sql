@@ -35,7 +35,7 @@ BEGIN
       item.tablename
     );
   END LOOP;
-END $;
+END $grant$;
 
 DO $
 DECLARE item record;
@@ -51,7 +51,7 @@ BEGIN
       item.sequence_name
     );
   END LOOP;
-END $;
+END $grant$;
 
 -- The catalog inspection confirms gl_accounts is a global chart-of-accounts
 -- reference table (no tenant_id; account_code is its primary key). Runtime

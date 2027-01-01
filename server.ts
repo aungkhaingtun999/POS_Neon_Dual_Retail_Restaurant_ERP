@@ -7,7 +7,7 @@ import { healthRouter } from './src/server/healthRouter.ts';
 import { authRouter } from './src/server/auth/router.ts';
 import { retailRouter } from './src/server/retailRouter.ts';
 import { restaurantRouter } from './src/server/restaurantRouter.ts';
-import { requireSameOriginForUnsafeRequests } from './src/server/auth/csrf.ts';
+import { originMatches, requireSameOriginForUnsafeRequests } from './src/server/auth/csrf.ts';
 import { verifyRuntimeDatabaseRoles } from './src/server/db.ts';
 
 const app = express();
@@ -25,6 +25,10 @@ app.use('/api/restaurant', restaurantRouter);
 app.use('/api/*', (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 
 async function start() {
+  if (process.env.NODE_ENV === 'production'
+    && (!process.env.APP_ORIGIN || !originMatches(process.env.APP_ORIGIN, process.env.APP_ORIGIN))) {
+    throw new Error('APP_ORIGIN must be configured as a valid exact HTTP(S) origin in production.');
+  }
   if (process.env.NODE_ENV === 'production' || process.env.VERIFY_DATABASE_ROLES === '1') {
     await verifyRuntimeDatabaseRoles();
   }

@@ -24,6 +24,22 @@ retailRouter.get('/products', async (req, res) => {
   }
 });
 
+retailRouter.get('/warehouses', async (req, res) => {
+  const tenant = (req as AuthenticatedRequest).tenantAccess;
+  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  try {
+    const result = await (await import('./db.ts')).withTenantTransaction(tenant.tenantId, (client) =>
+      client.query(
+        'SELECT id,name,code,is_default FROM public.warehouses WHERE tenant_id=$1 AND is_active=true ORDER BY is_default DESC,name,id',
+        [tenant.tenantId],
+      ),
+    );
+    res.json({ warehouses: result.rows });
+  } catch {
+    res.status(503).json({ error: 'Warehouse list is temporarily unavailable.' });
+  }
+});
+
 retailRouter.post('/checkout', async (req, res) => {
   const auth = (req as AuthenticatedRequest).auth;
   const tenant = (req as AuthenticatedRequest).tenantAccess;

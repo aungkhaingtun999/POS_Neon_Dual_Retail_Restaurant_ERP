@@ -68,33 +68,31 @@ SELECT relname, table_class, can_select, can_insert, can_update, can_delete,
 
 -- Sequence access follows the same separation. The auth role may use only
 -- auth_audit_events_id_seq; the business role must not use that sequence.
-SELECT sequence_name,
-       has_sequence_privilege(current_user,
-         format('%I.%I', sequence_schema, sequence_name), 'USAGE') AS can_use,
-       has_sequence_privilege(current_user,
-         format('%I.%I', sequence_schema, sequence_name), 'SELECT') AS can_select,
-       has_sequence_privilege(current_user,
-         format('%I.%I', sequence_schema, sequence_name), 'UPDATE') AS can_update,
+SELECT c.relname AS sequence_name,
+       has_sequence_privilege(current_user, c.oid, 'USAGE') AS can_use,
+       has_sequence_privilege(current_user, c.oid, 'SELECT') AS can_select,
+       has_sequence_privilege(current_user, c.oid, 'UPDATE') AS can_update,
        CASE
          WHEN :'expected_role' = 'pos_neon_app'
-           AND sequence_name = 'auth_audit_events_id_seq'
+           AND c.relname = 'auth_audit_events_id_seq'
            THEN NOT (
-             has_sequence_privilege(current_user, format('%I.%I', sequence_schema, sequence_name), 'USAGE')
-             OR has_sequence_privilege(current_user, format('%I.%I', sequence_schema, sequence_name), 'SELECT')
-             OR has_sequence_privilege(current_user, format('%I.%I', sequence_schema, sequence_name), 'UPDATE')
+             has_sequence_privilege(current_user, c.oid, 'USAGE')
+             OR has_sequence_privilege(current_user, c.oid, 'SELECT')
+             OR has_sequence_privilege(current_user, c.oid, 'UPDATE')
            )
          WHEN :'expected_role' = 'pos_neon_auth'
-           AND sequence_name <> 'auth_audit_events_id_seq'
+           AND c.relname <> 'auth_audit_events_id_seq'
            THEN NOT (
-             has_sequence_privilege(current_user, format('%I.%I', sequence_schema, sequence_name), 'USAGE')
-             OR has_sequence_privilege(current_user, format('%I.%I', sequence_schema, sequence_name), 'SELECT')
-             OR has_sequence_privilege(current_user, format('%I.%I', sequence_schema, sequence_name), 'UPDATE')
+             has_sequence_privilege(current_user, c.oid, 'USAGE')
+             OR has_sequence_privilege(current_user, c.oid, 'SELECT')
+             OR has_sequence_privilege(current_user, c.oid, 'UPDATE')
            )
          ELSE true
        END AS isolation_ok
-  FROM information_schema.sequences
- WHERE sequence_schema = 'public'
- ORDER BY sequence_name;
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind = 'S'
+ ORDER BY c.relname;
 
 -- Tenant-owned tables must enforce and FORCE RLS. Auth tables and the global
 -- gl_accounts reference table are intentionally outside this tenant-table check.
@@ -107,10 +105,11 @@ SELECT c.relname AS table_name,
  WHERE n.nspname = 'public'
    AND c.relkind IN ('r','p')
    AND EXISTS (
-     SELECT 1 FROM information_schema.columns col
-      WHERE col.table_schema = 'public'
-        AND col.table_name = c.relname
-        AND col.column_name = 'tenant_id'
+     SELECT 1 FROM pg_attribute a
+      WHERE a.attrelid = c.oid
+        AND a.attname = 'tenant_id'
+        AND a.attnum > 0
+        AND NOT a.attisdropped
    )
  ORDER BY c.relname;
 

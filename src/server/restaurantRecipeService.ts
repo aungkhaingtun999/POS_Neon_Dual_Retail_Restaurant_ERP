@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { withTenantTransaction } from './db.ts';
 import { assertRecipeUnitMatchesStockUnit } from './recipeValidation.ts';
+import { validateStockQuantity } from './quantity.ts';
 
 export interface RecipeIngredientInput {
   ingredientProductId: string;
@@ -15,11 +16,16 @@ export async function saveRestaurantRecipe(
   input: { menuProductId: string; yieldQuantity: number; instructions?: string | null; ingredients: RecipeIngredientInput[] },
 ): Promise<{ recipeId: string; ingredientCount: number }> {
   if (!verifiedTenantId) throw new Error('Verified tenant context is required.');
-  if (!input.menuProductId || !Number.isFinite(input.yieldQuantity) || input.yieldQuantity <= 0 || !input.ingredients.length) {
+  if (!input.menuProductId || !Array.isArray(input.ingredients) || !input.ingredients.length) {
     throw new Error('A menu product, positive recipe yield and ingredients are required.');
   }
+  const yieldQuantity = validateStockQuantity(input.yieldQuantity, 'recipe yield quantity');
+  const ingredients = input.ingredients.map((ingredient) => ({
+    ...ingredient,
+    quantity: validateStockQuantity(ingredient.quantity, 'recipe ingredient quantity'),
+  }));
   const seen = new Set<string>();
-  for (const ingredient of input.ingredients) {
+  for (const ingredient of ingredients) {
     if (!ingredient.ingredientProductId || !Number.isFinite(ingredient.quantity) || ingredient.quantity <= 0 || !ingredient.unit?.trim()) {
       throw new Error('Invalid recipe ingredient.');
     }
@@ -36,7 +42,7 @@ export async function saveRestaurantRecipe(
       throw new Error('Recipe parent must be an active menu product.');
     }
 
-    for (const ingredient of input.ingredients) {
+    for (const ingredient of ingredients) {
       const result = await client.query(
         "SELECT id, item_type, unit, is_active FROM public.products WHERE tenant_id = $1 AND id = $2 FOR SHARE",
         [verifiedTenantId, ingredient.ingredientProductId],
@@ -58,14 +64,14 @@ export async function saveRestaurantRecipe(
       recipeId = current.rows[0].id;
       await client.query(
         'UPDATE public.recipes SET yield_qty = $3, instructions = $4, is_active = true WHERE tenant_id = $1 AND id = $2',
-        [verifiedTenantId, recipeId, input.yieldQuantity, input.instructions ?? null],
+        [verifiedTenantId, recipeId, yieldQuantity, input.instructions ?? null],
       );
       await client.query('DELETE FROM public.recipe_ingredients WHERE tenant_id = $1 AND recipe_id = $2', [verifiedTenantId, recipeId]);
     } else {
       recipeId = randomUUID();
       await client.query(
         'INSERT INTO public.recipes (id, tenant_id, menu_product_id, yield_qty, instructions) VALUES ($1,$2,$3,$4,$5)',
-        [recipeId, verifiedTenantId, input.menuProductId, input.yieldQuantity, input.instructions ?? null],
+        [recipeId, verifiedTenantId, input.menuProductId, yieldQuantity, input.instructions ?? null],
       );
     }
     for (const ingredient of input.ingredients) {
@@ -74,7 +80,7 @@ export async function saveRestaurantRecipe(
         [randomUUID(), verifiedTenantId, recipeId, ingredient.ingredientProductId, ingredient.quantity, ingredient.unit.trim()],
       );
     }
-    return { recipeId, ingredientCount: input.ingredients.length };
+    return { recipeId, ingredientCount: ingredients.length };
   });
 }
 

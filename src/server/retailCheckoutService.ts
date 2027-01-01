@@ -13,6 +13,7 @@ export interface RetailCheckoutInput {
   idempotencyKey: string;
   currency?: string;
   locationId?: string | null;
+  warehouseId: string;
   customerId?: string | null;
   cashierId?: string | null;
   cashierName?: string | null;
@@ -113,8 +114,8 @@ export async function completeRetailCheckout(
       let totalCost = 0;
       if (product.track_stock) {
         const batches = await client.query(
-          'SELECT id, remaining_qty, unit_cost FROM public.inventory_batches WHERE tenant_id = $1 AND product_id = $2 AND remaining_qty > 0 ORDER BY received_at, id FOR UPDATE',
-          [verifiedTenantId, line.productId],
+          'SELECT id, remaining_qty, unit_cost FROM public.inventory_batches WHERE tenant_id = $1 AND product_id = $2 AND warehouse_id = $3 AND remaining_qty > 0 ORDER BY received_at, id FOR UPDATE',
+          [verifiedTenantId, line.productId, input.warehouseId],
         );
         for (const batch of batches.rows) {
           if (remaining <= 0) break;
@@ -130,8 +131,8 @@ export async function completeRetailCheckout(
         }
         if (remaining > 0) throw new Error(`Insufficient stock for product ${line.productId}.`);
         await client.query(
-          'UPDATE public.inventory_balances SET quantity = quantity - $3, updated_at = now() WHERE tenant_id = $1 AND product_id = $2',
-          [verifiedTenantId, line.productId, line.quantity],
+          'UPDATE public.inventory_balances SET quantity = quantity - $3, updated_at = now() WHERE tenant_id = $1 AND product_id = $2 AND warehouse_id = $4',
+          [verifiedTenantId, line.productId, line.quantity, input.warehouseId],
         );
         await client.query(
           'INSERT INTO public.stock_movements (id, tenant_id, product_id, product_name, warehouse_id, movement_type, qty_change, unit_cost, idempotency_key) SELECT $1, $2, $3, $4, b.warehouse_id, \'sale\', -$5, $6, $7 FROM public.inventory_batches b WHERE b.tenant_id = $2 AND b.product_id = $3 ORDER BY b.received_at LIMIT 1',

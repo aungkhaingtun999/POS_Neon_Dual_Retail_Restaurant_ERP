@@ -7,13 +7,16 @@ import { healthRouter } from './src/server/healthRouter.ts';
 import { authRouter } from './src/server/auth/router.ts';
 import { retailRouter } from './src/server/retailRouter.ts';
 import { restaurantRouter } from './src/server/restaurantRouter.ts';
+import { requireSameOriginForUnsafeRequests } from './src/server/auth/csrf.ts';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 app.disable('x-powered-by');
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 0));
 app.use(express.json({ limit: '1mb' }));
+app.use('/api', requireSameOriginForUnsafeRequests);
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/retail', retailRouter);

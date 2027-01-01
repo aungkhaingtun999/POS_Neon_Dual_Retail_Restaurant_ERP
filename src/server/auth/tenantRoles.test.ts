@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isKnownTenantRole, isTenantRoleAllowed, type TenantRole } from './tenantRoles.ts';
+import { isKnownTenantRole, isTenantRoleAllowed, TENANT_OPERATION_ROLES, type TenantRole } from './tenantRoles.ts';
 
 const roles: TenantRole[] = ['owner', 'manager', 'cashier', 'kitchen', 'viewer'];
 
@@ -32,4 +32,23 @@ test('cashier and kitchen capabilities remain separate', () => {
   assert.equal(isTenantRoleAllowed('kitchen', ['owner', 'manager', 'kitchen']), true);
   assert.equal(isTenantRoleAllowed('kitchen', ['owner', 'manager', 'cashier']), false);
   assert.equal(isTenantRoleAllowed('viewer', ['owner', 'manager', 'cashier']), false);
+});
+
+import { TENANT_OPERATION_ROLES } from './tenantRoles.ts';
+
+test('server operation policy centralizes all tenant route role requirements', () => {
+  assert.deepEqual(TENANT_OPERATION_ROLES.retailCatalogRead, roles);
+  assert.deepEqual(TENANT_OPERATION_ROLES.warehouseRead, roles);
+  assert.deepEqual(TENANT_OPERATION_ROLES.restaurantMenuRead, roles);
+  assert.deepEqual(TENANT_OPERATION_ROLES.restaurantTablesRead, roles);
+  assert.deepEqual(TENANT_OPERATION_ROLES.kitchenQueueRead, roles);
+  assert.deepEqual(TENANT_OPERATION_ROLES.restaurantOrderSummaryRead, roles);
+  assert.deepEqual(TENANT_OPERATION_ROLES.restaurantRecipeEstimateRead, roles);
+
+  assert.deepEqual(TENANT_OPERATION_ROLES.retailCheckout, ['owner', 'manager', 'cashier']);
+  assert.deepEqual(TENANT_OPERATION_ROLES.restaurantTableStateUpdate, ['owner', 'manager', 'cashier']);
+  assert.deepEqual(TENANT_OPERATION_ROLES.restaurantOrderCreate, ['owner', 'manager', 'cashier']);
+  assert.deepEqual(TENANT_OPERATION_ROLES.restaurantSettlement, ['owner', 'manager', 'cashier']);
+  assert.deepEqual(TENANT_OPERATION_ROLES.kitchenItemTransition, ['owner', 'manager', 'kitchen']);
+  assert.deepEqual(TENANT_OPERATION_ROLES.restaurantRecipeSave, ['owner', 'manager']);
 });

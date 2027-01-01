@@ -3,30 +3,38 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 
-const databaseUrl = process.env.DATABASE_URL;
-const authDatabaseUrl = process.env.AUTH_DATABASE_URL;
+const enabled = process.env.NEON_RLS_INTEGRATION_TEST === '1';
+const databaseUrl = process.env.TEST_DATABASE_URL;
+const authDatabaseUrl = process.env.TEST_AUTH_DATABASE_URL;
+const expectedDatabaseName = process.env.TEST_DATABASE_NAME;
 const tenantA = process.env.TEST_TENANT_A_ID;
 const tenantB = process.env.TEST_TENANT_B_ID;
 const productA = process.env.TEST_PRODUCT_A_ID;
 const productB = process.env.TEST_PRODUCT_B_ID;
-const configured = Boolean(databaseUrl && authDatabaseUrl && tenantA && tenantB && productA && productB);
+const configured = Boolean(databaseUrl && authDatabaseUrl && expectedDatabaseName && tenantA && tenantB && productA && productB);
+if (enabled && process.env.NODE_ENV === 'production') {
+  throw new Error('Neon RLS integration tests are forbidden when NODE_ENV=production.');
+}
+if (enabled && !configured) {
+  throw new Error('Integration test opt-in requires TEST_DATABASE_URL, TEST_AUTH_DATABASE_URL, TEST_DATABASE_NAME and synthetic tenant/product fixture IDs.');
+}
 const ssl = { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== '0' };
 
-test('Neon runtime role and tenant isolation (synthetic fixtures only)', { skip: !configured ? 'Set DATABASE_URL, AUTH_DATABASE_URL and synthetic TEST_TENANT_A/B + TEST_PRODUCT_A/B IDs.' : false }, async (t) => {
+test('Neon runtime role and tenant isolation (explicit synthetic staging opt-in only)', { skip: !enabled ? 'Set NEON_RLS_INTEGRATION_TEST=1 only in a dedicated synthetic staging test environment.' : false }, async (t) => {
   const business = new Pool({ connectionString: databaseUrl, ssl, max: 1, application_name: 'pos-neon-role-isolation-test-business' });
   const auth = new Pool({ connectionString: authDatabaseUrl, ssl, max: 1, application_name: 'pos-neon-role-isolation-test-auth' });
 
   try {
     await t.test('both connections use the exact restricted runtime identities', async () => {
       const businessRole = await business.query(
-        `SELECT current_user AS role, r.rolsuper, r.rolbypassrls, r.rolcreaterole,
+        `SELECT current_database() AS database_name, current_user AS role, r.rolsuper, r.rolbypassrls, r.rolcreaterole,
                 r.rolcreatedb, r.rolreplication, r.rolinherit, r.rolcanlogin,
                 has_schema_privilege(current_user,'public','CREATE') AS can_create,
                 EXISTS (SELECT 1 FROM pg_roles x WHERE x.oid<>r.oid AND pg_has_role(r.oid,x.oid,'MEMBER')) AS has_membership
            FROM pg_roles r WHERE r.rolname=current_user`,
       );
       const authRole = await auth.query(
-        `SELECT current_user AS role, r.rolsuper, r.rolbypassrls, r.rolcreaterole,
+        `SELECT current_database() AS database_name, current_user AS role, r.rolsuper, r.rolbypassrls, r.rolcreaterole,
                 r.rolcreatedb, r.rolreplication, r.rolinherit, r.rolcanlogin,
                 has_schema_privilege(current_user,'public','CREATE') AS can_create,
                 EXISTS (SELECT 1 FROM pg_roles x WHERE x.oid<>r.oid AND pg_has_role(r.oid,x.oid,'MEMBER')) AS has_membership
@@ -34,6 +42,7 @@ test('Neon runtime role and tenant isolation (synthetic fixtures only)', { skip:
       );
       for (const [row, expected] of [[businessRole.rows[0], 'pos_neon_app'], [authRole.rows[0], 'pos_neon_auth']] as const) {
         assert.ok(row, 'connected role must exist');
+        assert.equal(row.database_name, expectedDatabaseName, 'connection must point to the explicitly named synthetic test database');
         assert.equal(row.role, expected);
         for (const flag of ['rolsuper','rolbypassrls','rolcreaterole','rolcreatedb','rolreplication','rolinherit','can_create','has_membership'] as const) {
           assert.equal(row[flag], false, `${expected} must not have ${flag}`);

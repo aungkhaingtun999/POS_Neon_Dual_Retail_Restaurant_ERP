@@ -106,3 +106,17 @@
 - Restaurant settlement validates that the selected warehouse is active and belongs to the verified tenant.
 - Additive migration 009 has been prepared to persist the sale-level warehouse ID with a tenant-safe composite foreign key. It is not applied. Both checkout paths compare the selected warehouse on idempotency replay and persist it on new sales.
 - CI run #107 exposed an escaping defect in the new quantity test; the regex was corrected in commit 123d12a. The corrected commit's CI is being verified separately. No CI PASS is claimed for later commits until their exact HEAD checks complete.
+
+
+### Security and persistence audit — 2027-01-01 continuation
+
+- Corrected quantity validation to use decimal-string precision and added tests for valid three-place values and out-of-range values. A regex escaping defect found by Run #107 was corrected; the later exact commit CI runs passed.
+- Added exact PostgreSQL numeric comparison between FIFO batch totals and inventory balance rows while locking both ledgers. Divergence and missing balances now abort checkout/recipe consumption.
+- Retail and Restaurant settlement use a shared manual payment-method allowlist (cash, kpay, wave_money, other). This records payment information only; live KPay/Wave Money gateways are not integrated.
+- Restaurant settlement validates an active warehouse in the authenticated tenant.
+- Added migration 009 to persist sales.warehouse_id, with a composite tenant-safe FK and index. Both current sale creation paths write the warehouse and both replay paths compare it. Migration 009 is not applied; legacy sales retain NULL warehouse IDs and cannot be safely replayed under the new warehouse comparison without reconciliation.
+- Added a safe-cent upper-bound guard to money rounding so values beyond JavaScript's exact integer-cent range are rejected rather than silently altered.
+- Read-only Neon catalog inspection confirms gl_accounts is a global chart-of-accounts reference table: no tenant_id, primary key account_code, and journal_lines.account_code references it. Migration 008 now restricts the runtime role to SELECT on this global table.
+- Auth review found that migrations 006–007 create server-managed auth tables without RLS and migration 008 grants DML on all public tables. Explicit CSRF Origin checks and OAuth rate limiting are also missing. These remain production blockers / hardening tasks.
+- No Neon migrations were applied, no credentials were changed, and no production deployment occurred.
+- Database concurrency, cross-tenant negative tests, OAuth end-to-end, and settlement rollback tests have not been run against Neon. The FIFO/settlement conclusions above are code-level audit findings, not claims of live concurrency verification.

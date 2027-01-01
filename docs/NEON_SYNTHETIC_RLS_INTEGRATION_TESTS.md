@@ -28,7 +28,7 @@ TEST_PRODUCT_A_ID=<synthetic product A ID owned by tenant A>
 TEST_PRODUCT_B_ID=<synthetic product B ID owned by tenant B>
 ```
 
-The two tenant IDs and two product IDs must be distinct. Both synthetic tenants and their products must already exist. The test checks the connected database name and exact runtime role names before running the RLS probes.
+The two tenant IDs and two product IDs must be distinct. Both synthetic tenants and their products must already exist. The optional auth user/session must already exist, be active and unexpired, and belong only to synthetic test data. Its token hash must be a 64-character SHA-256 hex value; never provide the raw session token. The test checks the connected database name and exact runtime role names before running the RLS probes.
 
 ## Run
 
@@ -49,5 +49,7 @@ Without `NEON_RLS_INTEGRATION_TEST=1`, the live database test is skipped. The no
 - No executable public SECURITY DEFINER functions for either runtime role.
 - Read-only business access to the global chart of accounts.
 - Transaction-local tenant context cleanup.
+- When the optional auth fixture variables are supplied, a second Auth connection attempts to revoke the same synthetic session while a protected transaction holds its row with `FOR SHARE`; the test requires PostgreSQL lock-timeout `55P03` and rolls back the attempted update.
+- Business and Auth test pools allow two simultaneous connections so lock/concurrency tests cannot deadlock waiting for a pool slot.
 
 A passing CI run with the test skipped is **not** evidence that live Neon RLS integration passed.

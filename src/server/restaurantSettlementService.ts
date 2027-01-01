@@ -47,11 +47,25 @@ export async function settleRestaurantOrder(
 
     const idempotencyKey = `restaurant-order:${order.id}`;
     const existing = await client.query(
-      'SELECT id, invoice_no, grand_total::text FROM public.sales WHERE tenant_id = $1 AND idempotency_key = $2',
+      'SELECT id, invoice_no, grand_total::text, currency FROM public.sales WHERE tenant_id = $1 AND idempotency_key = $2 FOR UPDATE',
       [verifiedTenantId, idempotencyKey],
     );
     if (existing.rows[0]) {
-      return { saleId: existing.rows[0].id, invoiceNo: existing.rows[0].invoice_no, total: existing.rows[0].grand_total, replayed: true };
+      const row = existing.rows[0];
+      const savedPayments = await client.query(
+        'SELECT method, amount::text, reference FROM public.sale_payments WHERE tenant_id = $1 AND sale_id = $2 ORDER BY method, amount, reference NULLS FIRST',
+        [verifiedTenantId, row.id],
+      );
+      const requestedPayments = payments.map(p => ({ method:p.method, amount:p.amount.toFixed(2), reference:p.reference }))
+        .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      const storedPayments = savedPayments.rows.map(p => ({ method:p.method, amount:Number(p.amount).toFixed(2), reference:p.reference }))
+        .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      const same = row.invoice_no === input.invoiceNo
+        && String(row.currency).trim() === (input.currency ?? 'MMK')
+        && Number(row.grand_total).toFixed(2) === money(Number(order.total)).toFixed(2)
+        && JSON.stringify(requestedPayments) === JSON.stringify(storedPayments);
+      if (!same) throw new Error('Restaurant order was already settled with a different payment payload.');
+      return { saleId: row.id, invoiceNo: row.invoice_no, total: row.grand_total, replayed: true };
     }
     if (order.paid_status === 'paid' || order.paid_status === 'voided') throw new Error('Restaurant order is already settled or voided.');
     if (order.status === 'cancelled') throw new Error('Cancelled restaurant order cannot be settled.');

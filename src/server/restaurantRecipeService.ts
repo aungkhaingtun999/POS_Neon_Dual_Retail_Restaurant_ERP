@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { withTenantTransaction } from './db.ts';
+import { withAuthorizedTenantTransaction } from './db.ts';
+import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { assertRecipeUnitMatchesStockUnit } from './recipeValidation.ts';
 import { validateStockQuantity } from './quantity.ts';
 
@@ -12,6 +13,7 @@ export interface RecipeIngredientInput {
 
 /** Create or replace a menu item's recipe atomically. */
 export async function saveRestaurantRecipe(
+  principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   input: { menuProductId: string; yieldQuantity: number; instructions?: string | null; ingredients: RecipeIngredientInput[] },
 ): Promise<{ recipeId: string; ingredientCount: number }> {
@@ -33,7 +35,7 @@ export async function saveRestaurantRecipe(
     seen.add(ingredient.ingredientProductId);
   }
 
-  return withTenantTransaction(verifiedTenantId, async (client) => {
+  return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'restaurantRecipeSave', async (client) => {
     const menu = await client.query(
       "SELECT id, item_type, is_active FROM public.products WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
       [verifiedTenantId, input.menuProductId],
@@ -170,12 +172,13 @@ export async function consumeRestaurantRecipeIngredientsInTransaction(
 
 /** Standalone dry-run estimate; does not mutate inventory. */
 export async function getRecipeConsumptionEstimate(
+  principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   menuProductId: string,
   menuQuantity: number,
 ): Promise<Array<{ ingredientProductId: string; quantity: number; unit: string }>> {
   if (!verifiedTenantId || !Number.isFinite(menuQuantity) || menuQuantity <= 0) throw new Error('Invalid estimate request.');
-  return withTenantTransaction(verifiedTenantId, async (client) => {
+  return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'restaurantRecipeEstimateRead', async (client) => {
     const result = await client.query(
       'SELECT ri.ingredient_product_id, ri.qty * $3 / r.yield_qty AS required_qty, ri.unit FROM public.recipes r JOIN public.recipe_ingredients ri ON ri.tenant_id = r.tenant_id AND ri.recipe_id = r.id WHERE r.tenant_id = $1 AND r.menu_product_id = $2 AND r.is_active = true ORDER BY ri.ingredient_product_id',
       [verifiedTenantId, menuProductId, menuQuantity],

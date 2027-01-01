@@ -7,7 +7,8 @@ import { isKnownTenantRole, isTenantRoleAllowed, type TenantRole } from './tenan
 const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Host-pos_session' : 'pos_session';
 
 export interface AuthenticatedRequest extends Request {
-  auth?: { userId: string; googleSub: string; email: string; isPlatformOwner: boolean };
+  // Internal-only authorization context. Never serialize or log sessionTokenHash.
+  auth?: { userId: string; googleSub: string; email: string; isPlatformOwner: boolean; sessionTokenHash: string };
   tenantAccess?: { tenantId: string; role: string; tier: string; lifecycle: string };
 }
 
@@ -52,6 +53,7 @@ export async function requireSession(req: AuthenticatedRequest, res: Response, n
       googleSub: row.google_sub,
       email: row.email,
       isPlatformOwner: row.is_platform_owner,
+      sessionTokenHash: tokenHash,
     };
     next();
   } catch {

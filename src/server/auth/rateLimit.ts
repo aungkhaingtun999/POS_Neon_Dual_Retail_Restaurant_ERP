@@ -1,6 +1,6 @@
-import { createHmac } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { getAuthPool } from '../db.ts';
+import { createRateLimitBucketKey } from './rateLimitKey.ts';
 
 export function createRateLimitBucketKey(bucket: string, clientAddress: string, secret: string): string {
   if (!secret || secret.length < 32) {

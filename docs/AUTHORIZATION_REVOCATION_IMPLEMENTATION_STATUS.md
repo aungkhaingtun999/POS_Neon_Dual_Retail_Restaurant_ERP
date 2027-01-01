@@ -93,4 +93,4 @@ The protected tenant transaction no longer commits the read-only Auth transactio
 
 This removes the specific post-Business-COMMIT read-only Auth COMMIT failure mode. It does **not** eliminate ambiguity when the Business COMMIT command itself is sent but its acknowledgement is lost. That case still requires durable idempotency/reconciliation for each write route and, where necessary, explicit "outcome unknown" response semantics. Do not claim exactly-once behavior for routes that have not been audited.
 
-The change is Staging feature-branch only. CI is pending for the new commits; no Neon SQL, RPC, migration, or production deployment was performed.
+The change is Staging feature-branch only. CI passed on the exact code/test commit `6ea887099d031638e528e277d90b8ce284af2080`: Staging push checks, Staging PR checks, and App checks all passed. The current branch HEAD `30dd48c9b630fffaa91fc0f51729a257fb4272ff` adds documentation only after that verified code commit. No Neon SQL, RPC, migration, or production deployment was performed.

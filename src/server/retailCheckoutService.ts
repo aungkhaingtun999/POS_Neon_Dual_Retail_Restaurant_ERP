@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { withTenantTransaction } from './db.ts';
+import { roundMoneyHalfUp } from './money.ts';
 
 export interface RetailCheckoutLine {
   productId: string;
@@ -30,8 +31,7 @@ export interface RetailCheckoutResult {
 }
 
 function money(value: number, field: string): number {
-  if (!Number.isFinite(value) || value < 0) throw new Error(`Invalid ${field}.`);
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  return roundMoneyHalfUp(value, field);
 }
 
 /**

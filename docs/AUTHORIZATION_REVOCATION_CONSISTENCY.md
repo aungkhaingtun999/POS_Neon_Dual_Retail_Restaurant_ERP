@@ -63,3 +63,58 @@ Tests must use a dedicated synthetic Neon test branch and separate `TEST_DATABAS
 ## Decision
 
 Keep this item open. Do not add a cosmetic middleware recheck and call the race fixed. Select and document a precise revocation contract first, then implement it across every mutation and business-write path with concurrency tests.
+
+## Preferred protocol for the current split-database design (design proposal; not implemented)
+
+The most practical candidate to prototype is a **Business-database transaction advisory lock used as a cross-database serialization barrier**, combined with authoritative Auth-database revalidation and Business-database row locks for tenant entitlement state. This is preferable to a short lease for the current architecture because the business transaction can hold a PostgreSQL transaction-scoped lock until its commit, and a cooperating revocation operation must acquire the same lock before changing Auth state.
+
+### Required ordering for every protected business transaction
+
+1. Begin the Business database transaction.
+2. Acquire a transaction-scoped advisory lock derived from the immutable authenticated user ID. The lock key must be namespaced and generated server-side; no browser value may choose it.
+3. While holding that lock, revalidate the opaque session and active tenant membership in the Auth database. Verify the expected tenant and role from the returned database row. Do not use a role or tenant claim from the browser.
+4. In the same Business transaction, read and lock the tenant entitlement rows (tenant row and the selected current subscription row) with a lock mode that conflicts with lifecycle/entitlement updates. Re-evaluate active/trial/grace rules using PostgreSQL time.
+5. Set transaction-local tenant RLS context and execute the business operation.
+6. Commit the Business transaction, releasing the advisory and row locks.
+
+The service transaction API must require an authenticated server principal (at minimum user ID and session token hash) as well as the verified tenant ID. A tenant ID alone is no longer sufficient to authorize a transaction. Retail and restaurant service entry points and every nested transaction call must pass this context; direct use of the old tenant-only wrapper must be removed or made unavailable to protected routes.
+
+### Required ordering for authorization revocation
+
+Every app-mediated mutation of a user's authorization must:
+
+1. Acquire the same Business-database advisory lock for the affected immutable user ID.
+2. Only after obtaining the lock, perform the Auth-database transaction that revokes/suspends the membership, session, user, or platform-owner authorization.
+3. Commit the Auth-database mutation, then release the Business-database lock.
+
+This gives a clear serialization point:
+- If a business transaction acquired the lock first, it may finish and commit before the revocation can acquire the lock. The revocation endpoint must not report success until that earlier transaction has released the lock.
+- If the revocation acquired the lock first and committed the Auth change, the next business transaction acquires the lock afterward, revalidates Auth state, and is denied.
+
+Tenant suspension/deletion and subscription entitlement changes must update the exact Business-database tenant/subscription rows locked by the business transaction. Their update transaction waits for earlier protected operations to finish; later operations see the new state before proceeding. If an operation needs to update both tenant state and Auth membership, all code paths must use one documented global lock order to avoid deadlocks.
+
+### Critical implementation constraints
+
+- The advisory lock is a coordination primitive, not an authorization check. It only works if **every** relevant mutation and protected business transaction uses the same lock namespace and key derivation.
+- Use transaction-scoped locks only; never session-scoped advisory locks. Ensure lock acquisition happens before the authoritative Auth read.
+- Logout must be brought into the protocol. It must resolve the session's immutable user ID, acquire the user lock, and then re-read/revoke the session in Auth. A preliminary lookup alone is not authoritative.
+- Membership grant/approval/revoke, user suspension, all-session revocation, platform-owner grant/revoke, and tenant lifecycle/subscription changes must be inventoried and routed through the protocol. Any future administrative worker or script must comply.
+- Business operations for the same user become serialized. This is a throughput trade-off; measure it under realistic concurrency before adoption. It does not serialize different users unless another shared tenant-level row is being updated.
+- A crash or connection loss releases PostgreSQL transaction-scoped locks when the owning transaction ends. Both database transactions must have bounded timeouts and deterministic rollback handling.
+- Direct out-of-band Auth database writes can bypass the Business lock. Therefore strict guarantees apply only if database credentials, administrative scripts, and operational procedures prevent bypass or explicitly accept that bypass as an emergency break-glass path. A privileged Neon owner can always bypass application-level coordination.
+- The protocol must be tested with two independent database pools and real concurrent transactions on a dedicated synthetic Neon branch. Unit tests that only inspect SQL strings are not sufficient.
+
+### Prototype acceptance tests
+
+- Business transaction obtains user lock first; concurrent membership revoke blocks; checkout commits; revoke then commits and reports success.
+- Revoke obtains user lock first and commits; subsequent checkout obtains lock, revalidates Auth state, and is denied without writing.
+- Same ordering for logout versus restaurant settlement.
+- User suspension and platform-owner revocation follow the same user lock.
+- Tenant suspension/subscription expiry update conflicts with the Business transaction's entitlement row lock and is observed by the next operation.
+- Auth DB failure after lock acquisition rolls back the Business transaction and releases the lock; no business write commits.
+- Business DB failure before/after Auth revalidation rolls back the operation and releases the lock.
+- Deadlock/timeout tests verify bounded failure and no partial business writes.
+
+### Decision status
+
+This is the preferred **prototype design**, not an implemented guarantee. Before changing service signatures or migration SQL, verify the advisory-lock privilege model for `pos_neon_app`, confirm all business transaction call sites, design the logout/revocation orchestration, and add deterministic two-pool concurrency tests. Do not apply any migration or run Neon writes without explicit approval.

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { withTenantTransaction } from './db.ts';
 import { roundMoneyHalfUp } from './money.ts';
+import { validateStockQuantity } from './quantity.ts';
 
 export interface RetailCheckoutLine {
   productId: string;
@@ -58,13 +59,14 @@ export async function completeRetailCheckout(
   }
 
   const normalized = input.lines.map((line) => {
-    if (!line.productId || !Number.isFinite(line.quantity) || line.quantity <= 0) {
+    if (!line.productId) {
       throw new Error('Invalid product or quantity.');
     }
+    const quantity = validateStockQuantity(line.quantity);
     const unitPrice = money(line.unitPrice, 'unit price');
     const discountAmount = money(line.discountAmount ?? 0, 'discount');
     if (discountAmount > unitPrice * line.quantity) throw new Error('Line discount exceeds line value.');
-    return { ...line, unitPrice, discountAmount };
+    return { ...line, quantity, unitPrice, discountAmount };
   });
 
   const subtotal = normalized.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);

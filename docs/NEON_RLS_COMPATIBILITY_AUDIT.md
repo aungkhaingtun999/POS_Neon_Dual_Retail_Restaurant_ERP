@@ -27,7 +27,7 @@ Provisioning that role and rotating the app's `DATABASE_URL` requires a controll
 
 ## Code compatibility change
 
-`withTenantTransaction` now sets both `app.current_tenant_id` and `app.tenant_id` transaction-locally, plus a non-privileged default `app.role`. A second helper accepts an explicit server-derived role. This does not neutralize BYPASSRLS and is not a substitute for the restricted database role.
+`withTenantTransaction` sets both `app.current_tenant_id` and `app.tenant_id` transaction-locally and sets `app.role` only to the fixed, non-privileged `tenant_member` value. No generic helper accepts a caller-selected privileged RLS role; privileged workflows require dedicated server-side authorization paths and must not accept role values from request data. This does not neutralize BYPASSRLS and is not a substitute for the restricted database role.
 
 ## Remaining work before tenant API rollout
 
@@ -50,7 +50,7 @@ The runtime role must not mutate this shared chart. Migration 008 now explicitly
 
 - Migrations 006–007 create `app_users`, `tenant_memberships`, `auth_sessions`, `auth_audit_events`, `platform_owner_authorizations`, and `auth_oauth_transactions` without enabling RLS.
 - Migration 008 grants DML on all existing public tables to the runtime role. Although the role is designed with NOBYPASSRLS, the auth tables above would remain outside tenant RLS. They are currently accessed only by server-side code, but this is broader than an ideal least-privilege boundary and needs a dedicated auth-role / narrowly scoped server-access design before production.
-- `withTenantTransaction` sets `app.role` to the fixed `tenant_member` value. No untrusted request field is used to set it. The optional `withAuthorizedTenantTransaction` helper accepts a server-side role union and currently has no service call sites in the target source tree.
+- `withTenantTransaction` sets `app.role` only to the fixed `tenant_member` value. The unused generic `withAuthorizedTenantTransaction` helper was removed so application callers cannot pass a privileged role into a shared tenant transaction helper. Privileged RLS policies require narrowly scoped, explicitly authorized service paths.
 - Google token verification uses Google's `verifyIdToken` with the configured audience; the callback also checks the state cookie, single-use state transaction, nonce hash, and `email_verified`.
 - Session cookies are HttpOnly, SameSite=Lax, and Secure in production. Session expiry and revocation are checked on protected requests.
 - Explicit Origin-based CSRF validation and login/OAuth rate limiting are not present in the current server middleware. SameSite=Lax is defense-in-depth, not a substitute for the full policy.

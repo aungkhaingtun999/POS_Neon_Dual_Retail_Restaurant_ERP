@@ -67,8 +67,9 @@ export async function settleRestaurantOrder(
     if (!items.rows.length) throw new Error('Restaurant order has no billable items.');
 
     const saleId = randomUUID();
+    const itemCosts = new Map<string, number>();
     for (const [index, item] of items.rows.entries()) {
-      await consumeRestaurantRecipeIngredientsInTransaction(
+      const consumed = await consumeRestaurantRecipeIngredientsInTransaction(
         client,
         verifiedTenantId,
         item.product_id,
@@ -76,6 +77,7 @@ export async function settleRestaurantOrder(
         input.warehouseId,
         `${order.id}:${item.id}:${index}`,
       );
+      itemCosts.set(item.id, consumed.reduce((sum, ingredient) => sum + ingredient.quantity * ingredient.unitCost, 0) / Number(item.qty));
     }
 
     await client.query(
@@ -87,8 +89,8 @@ export async function settleRestaurantOrder(
       const quantity = Number(item.qty);
       const unitPrice = money(Number(item.unit_price));
       await client.query(
-        'INSERT INTO public.sale_items (id, tenant_id, sale_id, product_id, product_name, qty, unit_price, unit_cost, discount_amount, line_total) VALUES ($1,$2,$3,$4,$5,$6,$7,0,0,$8)',
-        [randomUUID(), verifiedTenantId, saleId, item.product_id, item.product_name, quantity, unitPrice, money(quantity * unitPrice)],
+        'INSERT INTO public.sale_items (id, tenant_id, sale_id, product_id, product_name, qty, unit_price, unit_cost, discount_amount, line_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$9)',
+        [randomUUID(), verifiedTenantId, saleId, item.product_id, item.product_name, quantity, unitPrice, money(itemCosts.get(item.id) ?? 0), money(quantity * unitPrice)],
       );
     }
     for (const payment of payments) {

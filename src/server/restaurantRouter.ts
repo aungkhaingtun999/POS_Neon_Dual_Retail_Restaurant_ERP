@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './auth/middleware.ts';
 import { listRestaurantTables, setRestaurantTableState } from './restaurantTableService.ts';
 import { createRestaurantOrder, listKitchenQueue, transitionKitchenItem, type KitchenItemStatus, type RestaurantOrderInput } from './restaurantService.ts';
@@ -8,7 +8,7 @@ import { saveRestaurantRecipe, getRecipeConsumptionEstimate } from './restaurant
 export const restaurantRouter = Router();
 restaurantRouter.use(requireSession, requireTenantAccess);
 
-function access(req: Parameters<typeof requireTenantAccess>[0]) {
+function access(req: Request) {
   const request = req as AuthenticatedRequest;
   return { auth: request.auth, tenant: request.tenantAccess };
 }

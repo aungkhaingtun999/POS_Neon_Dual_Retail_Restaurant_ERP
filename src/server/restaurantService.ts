@@ -124,6 +124,16 @@ export async function transitionKitchenItem(
 ): Promise<{ itemId: string; status: KitchenItemStatus; orderStatus: string }> {
   if (!verifiedTenantId) throw new Error('Verified tenant context is required.');
   return withTenantTransaction(verifiedTenantId, async (client) => {
+    const locator = await client.query(
+      'SELECT order_id FROM public.kitchen_order_items WHERE tenant_id = $1 AND id = $2',
+      [verifiedTenantId, itemId],
+    );
+    if (!locator.rows[0]) throw new Error('Kitchen item was not found.');
+    // Serialize all KDS item transitions for the same order before aggregation.
+    await client.query(
+      'SELECT id FROM public.kitchen_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
+      [verifiedTenantId, locator.rows[0].order_id],
+    );
     const found = await client.query(
       'SELECT id, order_id, status FROM public.kitchen_order_items WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
       [verifiedTenantId, itemId],
@@ -148,8 +158,9 @@ export async function transitionKitchenItem(
     let orderStatus = 'pending';
     if (values.every((value) => value === 'cancelled')) orderStatus = 'cancelled';
     else if (values.every((value) => value === 'served' || value === 'cancelled') && values.some((value) => value === 'served')) orderStatus = 'served';
-    else if (values.some((value) => value === 'preparing' || value === 'ready' || value === 'served')) orderStatus = 'preparing';
+    else if (values.some((value) => value === 'preparing')) orderStatus = 'preparing';
     else if (values.some((value) => value === 'ready')) orderStatus = 'ready';
+    else if (values.some((value) => value === 'served')) orderStatus = 'served';
 
     await client.query(
       'UPDATE public.kitchen_orders SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2',

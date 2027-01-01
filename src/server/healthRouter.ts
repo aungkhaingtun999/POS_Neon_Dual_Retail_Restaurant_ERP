@@ -25,6 +25,7 @@ healthRouter.get('/db', async (_req, res) => {
     const missingTables = result.rows[0]?.missing_tables ?? [];
     res.status(missingTables.length ? 503 : 200).json({
       ok: missingTables.length === 0,
+      connected: true,
       provider: 'neon-postgresql',
       database: result.rows[0]?.database,
       postgresVersion: result.rows[0]?.version,
@@ -34,6 +35,7 @@ healthRouter.get('/db', async (_req, res) => {
   } catch {
     res.status(503).json({
       ok: false,
+      connected: false,
       provider: 'neon-postgresql',
       schemaReady: false,
       error: 'Database connection unavailable.',

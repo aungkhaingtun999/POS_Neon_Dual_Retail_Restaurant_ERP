@@ -173,3 +173,11 @@
 - Added exact integer-thousandths arithmetic with positive half-up rounding to the inventory precision. Settlement consumption and the recipe estimate now share the same calculation; values that round below 0.001 are rejected instead of silently consuming zero stock.
 - Added focused unit tests for repeating ratios, half-up rounding, below-precision values and invalid precision.
 - This is a source-level correction. It has not been tested against live Neon numeric columns or concurrent transactions; exact-HEAD CI is still required. No migration or Neon SQL was executed.
+
+### Stock movement ledger RLS / runtime privilege correction — 2027-01-02
+- Follow-up review found migration 011 created `public.stock_movements` after migration 008's one-time runtime grant loop, so the new table would not inherit `pos_neon_app` privileges. Migration 005's RLS policy loop also predates this table.
+- Updated migration 011 to enable and FORCE RLS, install the same tenant GUC isolation policy used by the core tenant tables, revoke PUBLIC access, and grant the business runtime role only SELECT and INSERT. UPDATE/DELETE/TRUNCATE and other table privileges are explicitly revoked from `pos_neon_app`.
+- This remains an unapplied migration. Before application, verify the existing table catalog, role existence and grants in the target database; no Neon SQL or migration was executed as part of this source change.
+- Code review also confirms both current stock-decrement paths write batch changes, balance changes, movement rows and sale/payment/order updates inside the same business transaction wrapper. A movement unique-key violation therefore causes the business transaction to roll back. This is a source-level conclusion only; no live Neon rollback or concurrency test has been run.
+- Retail movement keys are tenant-scoped and derived from the checkout key plus deterministic product-processing index/product ID. Restaurant movement keys include the order, order-item and ingredient identity. Existing sale/order replay checks occur before stock deduction and return without inserting a second movement.
+- Remaining verification: exact-HEAD CI, synthetic database tests for duplicate movement key rollback and concurrent Retail/Restaurant FIFO overlap, and catalog verification before applying migration 011.

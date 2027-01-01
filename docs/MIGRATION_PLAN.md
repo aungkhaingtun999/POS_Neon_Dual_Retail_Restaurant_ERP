@@ -159,3 +159,10 @@
 - Both checkout paths therefore use a common product-first lock protocol for overlapping inventory products, reducing cross-flow deadlock risk before FIFO batch/balance locks are taken.
 - This is source-level lock-order hardening only. It is not proof of deadlock freedom: other inventory writers (purchase receiving, adjustments, refunds, transfers) must be audited for the same lock protocol, and concurrent synthetic two-transaction tests against Neon remain required.
 - No Neon SQL, migration, inventory write, or production deployment was performed.
+
+### Inventory writer coverage audit — 2027-01-02
+- Reviewed the complete current `src/server` tree and the mounted Retail and Restaurant routers at this branch HEAD.
+- The only implemented stock-decrement paths found are Retail Checkout and Restaurant recipe FIFO consumption during settlement. Both write negative `sale` movements to `public.stock_movements`.
+- No server-side purchase receiving, refund processing/stock return, stock adjustment, or warehouse transfer writer route/service is currently present. Inventory batch `source_type` values in migration 005 do not imply those workflows are implemented.
+- These workflows remain out of the current stock-writer lock-order audit scope until implemented. Before any is added, it must use tenant-scoped transactions, atomic batch/balance/ledger updates, idempotency, and the same globally stable product-first lock ordering; transfer operations must also define a consistent source/destination warehouse lock order.
+- Latest exact-HEAD CI for `07f94761f1413d10ce5fa91f9113f1e3b023d205` passed: Staging branch checks (PR), App checks (PR), and Staging branch checks (push). This does not replace live Neon concurrency or RLS tests.

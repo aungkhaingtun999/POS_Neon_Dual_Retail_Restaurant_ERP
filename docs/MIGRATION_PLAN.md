@@ -203,3 +203,7 @@
 - A deeper race review found that settlement pre-locked current recipe ingredient products but not the menu parent products. A recipe save could therefore change the recipe between settlement's product-lock discovery and the helper's recipe read.
 - Settlement now pre-locks the complete set of menu parent products plus current recipe ingredient products, deduplicated by the SQL result and ordered globally by product ID, before reading/consuming recipes. Recipe save locks its parent + ingredient product set in the same global order.
 - This makes recipe replacement/creation serialize against settlement at the product-lock boundary and closes the identified source-level gap. It still requires a disposable-database concurrency test; no live Neon transaction test was run.
+
+### Stock movement tenant-context integration coverage — 2027-01-02
+- Added an opt-in integration assertion that the business runtime role sees zero stock movement rows when no transaction-local tenant context is set. This complements the catalog ENABLE/FORCE RLS check and the ledger-specific SELECT/INSERT-only privilege assertions.
+- Live tenant A/B ledger-row isolation still requires dedicated synthetic movement fixtures in a disposable Neon database; no live Neon test was run.

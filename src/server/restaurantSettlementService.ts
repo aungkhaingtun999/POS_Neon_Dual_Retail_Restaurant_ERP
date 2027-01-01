@@ -4,6 +4,7 @@ import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { roundMoneyHalfUp } from './money.ts';
 import { consumeRestaurantRecipeIngredientsInTransaction } from './restaurantRecipeService.ts';
 import { normalizePaymentMethod } from './paymentValidation.ts';
+import { isSameRestaurantSettlementReplay } from './restaurantSettlementReplay.ts';
 
 export interface RestaurantSettlementInput {
   orderId: string;
@@ -72,19 +73,37 @@ export async function settleRestaurantOrder(
     );
     if (existing.rows[0]) {
       const row = existing.rows[0];
-      const savedPayments = await client.query(
-        'SELECT method, amount::text, reference FROM public.sale_payments WHERE tenant_id = $1 AND sale_id = $2 ORDER BY method, amount, reference NULLS FIRST',
+      const savedItems = await client.query(
+        'SELECT product_id, qty::text, unit_price::text, discount_amount::text FROM public.sale_items WHERE tenant_id = $1 AND sale_id = $2',
         [verifiedTenantId, row.id],
       );
-      const requestedPayments = payments.map(p => ({ method:p.method, amount:p.amount.toFixed(2), reference:p.reference }))
-        .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-      const storedPayments = savedPayments.rows.map(p => ({ method:p.method, amount:Number(p.amount).toFixed(2), reference:p.reference }))
-        .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-      const same = row.invoice_no === input.invoiceNo
-        && row.warehouse_id === input.warehouseId
-        && String(row.currency).trim() === (input.currency ?? 'MMK')
-        && Number(row.grand_total).toFixed(2) === total.toFixed(2)
-        && JSON.stringify(requestedPayments) === JSON.stringify(storedPayments);
+      const savedPayments = await client.query(
+        'SELECT method, amount::text, reference FROM public.sale_payments WHERE tenant_id = $1 AND sale_id = $2',
+        [verifiedTenantId, row.id],
+      );
+      const same = isSameRestaurantSettlementReplay(
+        {
+          invoiceNo: row.invoice_no,
+          warehouseId: row.warehouse_id,
+          currency: row.currency,
+          total: row.grand_total,
+          items: savedItems.rows,
+          payments: savedPayments.rows,
+        },
+        {
+          invoiceNo: input.invoiceNo,
+          warehouseId: input.warehouseId,
+          currency: input.currency ?? 'MMK',
+          total,
+          items: items.rows.map(item => ({
+            product_id: item.product_id,
+            qty: item.qty,
+            unit_price: item.unit_price,
+            discount_amount: '0.00',
+          })),
+          payments,
+        },
+      );
       if (!same) throw new Error('Restaurant order was already settled with a different payment payload.');
       return { saleId: row.id, invoiceNo: row.invoice_no, total: row.grand_total, replayed: true };
     }

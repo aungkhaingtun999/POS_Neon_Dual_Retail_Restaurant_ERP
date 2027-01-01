@@ -181,3 +181,7 @@
 - Code review also confirms both current stock-decrement paths write batch changes, balance changes, movement rows and sale/payment/order updates inside the same business transaction wrapper. A movement unique-key violation therefore causes the business transaction to roll back. This is a source-level conclusion only; no live Neon rollback or concurrency test has been run.
 - Retail movement keys are tenant-scoped and derived from the checkout key plus deterministic product-processing index/product ID. Restaurant movement keys include the order, order-item and ingredient identity. Existing sale/order replay checks occur before stock deduction and return without inserting a second movement.
 - Remaining verification: exact-HEAD CI, synthetic database tests for duplicate movement key rollback and concurrent Retail/Restaurant FIFO overlap, and catalog verification before applying migration 011.
+
+### Retail stock movement traceability — 2027-01-02
+- Retail FIFO movement inserts now populate `stock_movements.ref_no` with the checkout invoice number, matching the ledger's intended human-auditable reference field. The tenant-scoped idempotency key remains the machine replay guard.
+- This change is source-only and has not been exercised against Neon. The stock movement migration remains unapplied.

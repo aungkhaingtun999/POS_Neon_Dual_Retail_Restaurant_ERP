@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { withTenantTransaction } from './db.ts';
 
 export interface RetailCheckoutLine {
@@ -86,20 +86,54 @@ export async function completeRetailCheckout(
     );
     if (!warehouse.rowCount) throw new Error('Active warehouse was not found for this tenant.');
 
-    // Idempotent retry: return the already committed sale for the same key.
+    // Serialize retries with the same tenant/key, including the first concurrent request.
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      [verifiedTenantId, input.idempotencyKey],
+    );
     const existing = await client.query(
-      'SELECT id, invoice_no, grand_total::text FROM public.sales WHERE tenant_id = $1 AND idempotency_key = $2 FOR UPDATE',
+      `SELECT id, invoice_no, customer_id, location_id, currency,
+              subtotal::text, discount_total::text, grand_total::text
+         FROM public.sales
+        WHERE tenant_id = $1 AND idempotency_key = $2
+        FOR UPDATE`,
       [verifiedTenantId, input.idempotencyKey],
     );
     if (existing.rowCount) {
       const row = existing.rows[0];
-      return {
-        saleId: row.id,
-        invoiceNo: row.invoice_no,
-        grandTotal: row.grand_total,
-        status: 'completed',
-        replayed: true,
-      };
+      const savedItems = await client.query(
+        `SELECT product_id, qty::text, unit_price::text, discount_amount::text
+           FROM public.sale_items WHERE tenant_id = $1 AND sale_id = $2
+          ORDER BY product_id, qty, unit_price, discount_amount`,
+        [verifiedTenantId, row.id],
+      );
+      const savedPayments = await client.query(
+        `SELECT method, amount::text, reference
+           FROM public.sale_payments WHERE tenant_id = $1 AND sale_id = $2
+          ORDER BY method, amount, reference NULLS FIRST`,
+        [verifiedTenantId, row.id],
+      );
+      const sortItems = (items: Array<{productId:string;quantity:number;unitPrice:number;discountAmount:number}>) =>
+        items.map(item => ({ productId:item.productId, quantity:String(item.quantity), unitPrice:money(item.unitPrice,'unit price').toFixed(2), discountAmount:money(item.discountAmount,'discount').toFixed(2) }))
+          .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      const requestedItems = sortItems(normalized.map(line=>({productId:line.productId,quantity:line.quantity,unitPrice:line.unitPrice,discountAmount:line.discountAmount})));
+      const storedItems = savedItems.rows.map(item=>({productId:item.product_id,quantity:String(Number(item.qty)),unitPrice:Number(item.unit_price).toFixed(2),discountAmount:Number(item.discount_amount).toFixed(2)}))
+        .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      const requestedPayments = payments.map(p=>({method:p.method,amount:p.amount.toFixed(2),reference:p.reference}))
+        .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      const storedPaymentLines = savedPayments.rows.map(p=>({method:p.method,amount:Number(p.amount).toFixed(2),reference:p.reference}))
+        .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+      const same = row.invoice_no === input.invoiceNo
+        && row.customer_id === (input.customerId ?? null)
+        && row.location_id === (input.locationId ?? null)
+        && String(row.currency).trim() === (input.currency ?? 'MMK')
+        && Number(row.subtotal).toFixed(2) === money(subtotal,'subtotal').toFixed(2)
+        && Number(row.discount_total).toFixed(2) === money(discountTotal,'discount total').toFixed(2)
+        && Number(row.grand_total).toFixed(2) === grandTotal.toFixed(2)
+        && JSON.stringify(requestedItems) === JSON.stringify(storedItems)
+        && JSON.stringify(requestedPayments) === JSON.stringify(storedPaymentLines);
+      if (!same) throw new Error('Idempotency key was already used for a different checkout payload.');
+      return { saleId: row.id, invoiceNo: row.invoice_no, grandTotal: row.grand_total, status: 'completed', replayed: true };
     }
 
     const saleId = randomUUID();

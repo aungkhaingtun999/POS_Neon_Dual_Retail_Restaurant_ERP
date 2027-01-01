@@ -29,8 +29,10 @@ retailRouter.get('/products', async (req, res) => {
 });
 
 retailRouter.get('/warehouses', async (req, res) => {
-  const tenant = (req as AuthenticatedRequest).tenantAccess;
-  if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
+  const request = req as AuthenticatedRequest;
+  const auth = request.auth;
+  const tenant = request.tenantAccess;
+  if (!auth || !tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   try {
     const result = await withAuthorizedTenantTransaction(auth, tenant.tenantId, 'warehouseRead', (client) =>
       client.query(

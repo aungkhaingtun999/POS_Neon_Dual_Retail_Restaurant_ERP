@@ -102,6 +102,14 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                   JOIN pg_namespace n ON n.oid=c.relnamespace
                  WHERE n.nspname='public' AND c.relowner=r.oid
               ) AS owns_public_relation,
+              EXISTS (
+                SELECT 1
+                  FROM pg_proc p
+                  JOIN pg_namespace n ON n.oid=p.pronamespace
+                 WHERE n.nspname='public'
+                   AND p.prosecdef
+                   AND has_function_privilege(current_user,p.oid,'EXECUTE')
+              ) AS has_executable_security_definer_functions,
               has_table_privilege(current_user,$1,'SELECT') AS has_required_select,
               EXISTS (
                 SELECT 1
@@ -173,6 +181,7 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
       || row.has_role_memberships
       || row.can_create_in_public
       || row.owns_public_relation
+      || row.has_executable_security_definer_functions
       || !row.has_required_select;
     const isolationFailure = expectedRole === 'pos_neon_app'
       ? row?.has_any_auth_table_privilege || row?.has_auth_sequence_usage

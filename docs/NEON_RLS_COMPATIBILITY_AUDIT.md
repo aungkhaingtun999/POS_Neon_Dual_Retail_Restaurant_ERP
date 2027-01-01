@@ -79,3 +79,7 @@ The runtime role must not mutate this shared chart. Migration 008 now explicitly
 ### Additional runtime privilege assertions
 
 Production startup now checks not only SELECT but also INSERT, UPDATE and DELETE denial on the other runtime's protected table. It also checks the auth audit sequence: the business role must not have USAGE, while the auth role must have it. These checks are startup guards; live verification remains pending until migration 010 and both credentials are provisioned.
+
+
+- Production boot now validates APP_ORIGIN as a syntactically valid exact HTTP(S) origin before listening; missing or path-bearing values fail startup.
+- auth_rate_limits has an expiry index. Periodic deletion of expired rate-limit rows is still an operational maintenance item and should be scheduled after migration 010 is applied.

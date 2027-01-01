@@ -8,14 +8,16 @@ import { authRouter } from './src/server/auth/router.ts';
 import { retailRouter } from './src/server/retailRouter.ts';
 import { restaurantRouter } from './src/server/restaurantRouter.ts';
 import { originMatches, requireSameOriginForUnsafeRequests } from './src/server/auth/csrf.ts';
+import { parseTrustProxyHops } from './src/server/auth/proxyTrust.ts';
 import { verifyRuntimeDatabaseRoles } from './src/server/db.ts';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+const trustProxyHops = parseTrustProxyHops(process.env.TRUST_PROXY_HOPS);
 
 app.disable('x-powered-by');
-app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 0));
+app.set('trust proxy', trustProxyHops);
 app.use(express.json({ limit: '1mb' }));
 app.use('/api', requireSameOriginForUnsafeRequests);
 app.use('/api/health', healthRouter);

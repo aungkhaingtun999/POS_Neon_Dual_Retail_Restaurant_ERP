@@ -120,3 +120,11 @@
 - Auth review found that migrations 006–007 create server-managed auth tables without RLS and migration 008 grants DML on all public tables. Explicit CSRF Origin checks and OAuth rate limiting are also missing. These remain production blockers / hardening tasks.
 - No Neon migrations were applied, no credentials were changed, and no production deployment occurred.
 - Database concurrency, cross-tenant negative tests, OAuth end-to-end, and settlement rollback tests have not been run against Neon. The FIFO/settlement conclusions above are code-level audit findings, not claims of live concurrency verification.
+
+
+### Read-only Neon catalog verification
+
+- Read-only catalog inspection of the current Neon main branch confirms public.sales has no warehouse_id column.
+- public.warehouses has the required UNIQUE (tenant_id, id) key, so migration 009's composite foreign key target is valid.
+- public.gl_accounts has no tenant_id and is referenced by journal_lines.account_code; it is a global reference chart. Runtime DML is revoked in the unapplied migration 008.
+- These were metadata-only inspections. No SQL statements, migrations, data writes, role changes, or credentials were executed.

@@ -65,7 +65,7 @@ export default function App() {
         setWarehouseId(current=>current||stock.warehouses.find(w=>w.is_default)?.id||stock.warehouses[0]?.id||'');
       } else {
         const [result,queue]=await Promise.all([api<{tables:Table[]}>('/api/restaurant/tables'),api<{items:KitchenItem[]}>('/api/restaurant/kitchen-queue')]);
-        const menu=await api<{products:Product[]}>('/api/retail/products?limit=200');
+        const menu=await api<{products:Product[]}>('/api/restaurant/menu');
         setTables(result.tables);setKitchenItems(queue.items);setRestaurantProducts(menu.products);
       }
     } catch(error) { setMessage(error instanceof Error?error.message:'Unable to load workspace.'); }

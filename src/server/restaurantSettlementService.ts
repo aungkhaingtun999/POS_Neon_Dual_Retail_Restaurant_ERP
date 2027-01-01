@@ -39,7 +39,7 @@ export async function settleRestaurantOrder(
 
   return withTenantTransaction(verifiedTenantId, async (client) => {
     const orderResult = await client.query(
-      'SELECT id, location_id, table_id, order_no, order_type, status, paid_status, total FROM public.kitchen_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
+      'SELECT id, location_id, table_id, order_no, order_type, status, paid_status, total, discount_amount, service_charge, tax_amount FROM public.kitchen_orders WHERE tenant_id = $1 AND id = $2 FOR UPDATE',
       [verifiedTenantId, input.orderId],
     );
     const order = orderResult.rows[0];
@@ -70,15 +70,18 @@ export async function settleRestaurantOrder(
     if (order.paid_status === 'paid' || order.paid_status === 'voided') throw new Error('Restaurant order is already settled or voided.');
     if (order.status === 'cancelled') throw new Error('Cancelled restaurant order cannot be settled.');
 
-    const total = money(Number(order.total));
-    const paid = money(payments.reduce((sum, payment) => sum + payment.amount, 0));
-    if (paid !== total) throw new Error('Payment total must exactly match the restaurant order total.');
-
     const items = await client.query(
       'SELECT id, product_id, product_name, qty, unit_price FROM public.kitchen_order_items WHERE tenant_id = $1 AND order_id = $2 AND status <> \'cancelled\' ORDER BY id FOR UPDATE',
       [verifiedTenantId, order.id],
     );
     if (!items.rows.length) throw new Error('Restaurant order has no billable items.');
+    const subtotal = money(items.rows.reduce((sum, item) => sum + Number(item.qty) * Number(item.unit_price), 0));
+    const discount = money(Number(order.discount_amount ?? 0));
+    const serviceCharge = money(Number(order.service_charge ?? 0));
+    const tax = money(Number(order.tax_amount ?? 0));
+    const total = money(Math.max(0, subtotal - discount + serviceCharge + tax));
+    const paid = money(payments.reduce((sum, payment) => sum + payment.amount, 0));
+    if (paid !== total) throw new Error('Payment total must exactly match the current billable order total.');
 
     const saleId = randomUUID();
     const itemCosts = new Map<string, number>();
@@ -96,7 +99,7 @@ export async function settleRestaurantOrder(
 
     await client.query(
       'INSERT INTO public.sales (id, tenant_id, location_id, invoice_no, order_type, status, subtotal, discount_total, tax_total, grand_total, paid_total, currency, idempotency_key, cashier_id, cashier_name) VALUES ($1,$2,$3,$4,$5,\'completed\',$6,$7,$8,$9,$10,$11,$12,$13,$14)',
-      [saleId, verifiedTenantId, order.location_id, input.invoiceNo, order.order_type, total, 0, 0, total, paid, input.currency ?? 'MMK', idempotencyKey, input.cashierId ?? null, input.cashierName ?? null],
+      [saleId, verifiedTenantId, order.location_id, input.invoiceNo, order.order_type, subtotal, discount, tax, total, paid, input.currency ?? 'MMK', idempotencyKey, input.cashierId ?? null, input.cashierName ?? null],
     );
 
     for (const item of items.rows) {

@@ -10,6 +10,14 @@ Use direct Google OAuth 2.0 / OpenID Connect as the primary identity provider. D
 2. **Authorization** — A verified identity receives no POS access by default. Backend resolves an active tenant membership and role from PostgreSQL. New membership and tenant creation remain pending until App Owner approval. Never trust tenant_id, role, owner flags, or subscription claims supplied by the browser.
 3. **Subscription** — After identity and membership pass, backend checks tenant status, subscription status, plan, period end, trial/grace rules, and feature entitlements. Expired, suspended, deleted, or unapproved tenants are denied server-side.
 
+## App Owner bootstrap
+
+- The first App Owner must be identified by an explicitly configured, immutable Google `sub` value in the server environment (for example, `PLATFORM_OWNER_GOOGLE_SUBS`), not by an email address, browser flag, or self-service signup.
+- A matching Google identity may receive the App Owner authorization only through a controlled server-side bootstrap procedure after Google token validation. The bootstrap must be auditable and must never grant tenant membership automatically.
+- All later App Owner grants, suspensions, and revocations must be performed by an already-authorized App Owner through an audited server-side operation.
+- If no bootstrap subject is configured, no user is an App Owner. Do not silently promote the first person who logs in.
+- Migration `007_platform_owner_oauth_bootstrap.sql` adds the App Owner authorization ledger and short-lived, single-use OAuth transaction records. It is not applied automatically.
+
 ## Session requirements
 
 - Exchange a validated Google ID token for an opaque random application session.

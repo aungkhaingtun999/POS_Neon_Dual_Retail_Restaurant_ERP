@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { getAuthPool, withTenantTransaction } from '../db.ts';
 import { hashToken } from './security.ts';
+import { SESSION_AUTH_QUERY } from './sessionQuery.ts';
 import { isTenantRoleAllowed, type TenantRole } from './tenantRoles.ts';
 
 const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Host-pos_session' : 'pos_session';
@@ -40,16 +41,7 @@ export async function requireSession(req: AuthenticatedRequest, res: Response, n
   }
   try {
     const tokenHash = hashToken(raw);
-    const result = await getAuthPool().query(
-      `SELECT u.id AS user_id,u.google_sub,u.email,
-              EXISTS(SELECT 1 FROM public.platform_owner_authorizations po
-                     WHERE po.user_id=u.id AND po.status='active') AS is_platform_owner
-       FROM public.auth_sessions s
-       JOIN public.app_users u ON u.id=s.user_id
-       WHERE s.session_token_hash=$1 AND s.revoked_at IS NULL
-         AND s.expires_at > now() AND u.status='active'`,
-      [tokenHash],
-    );
+    const result = await getAuthPool().query(SESSION_AUTH_QUERY, [tokenHash]);
     if (!result.rowCount) {
       res.status(401).json({ error: 'Session expired or revoked.' });
       return;

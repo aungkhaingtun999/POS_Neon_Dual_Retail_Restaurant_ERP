@@ -127,7 +127,11 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                  WHERE t.schemaname='public' AND t.tableowner=current_user
               ) AS owns_public_table,
               has_table_privilege(current_user,$1,'SELECT') AS has_required_select,
-              has_table_privilege(current_user,$2,'SELECT') AS has_forbidden_select
+              has_table_privilege(current_user,$2,'SELECT') AS has_forbidden_select,
+              has_table_privilege(current_user,$2,'INSERT') AS has_forbidden_insert,
+              has_table_privilege(current_user,$2,'UPDATE') AS has_forbidden_update,
+              has_table_privilege(current_user,$2,'DELETE') AS has_forbidden_delete,
+              has_sequence_privilege(current_user,'public.auth_audit_events_id_seq','USAGE') AS has_auth_sequence_usage
          FROM pg_roles r
         WHERE r.rolname=current_user`,
       [requiredTable, forbiddenTable],
@@ -141,7 +145,12 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
       || row.rolinherit
       || row.owns_public_table
       || !row.has_required_select
-      || row.has_forbidden_select) {
+      || row.has_forbidden_select
+      || row.has_forbidden_insert
+      || row.has_forbidden_update
+      || row.has_forbidden_delete
+      || (expectedRole === 'pos_neon_app' && row.has_auth_sequence_usage)
+      || (expectedRole === 'pos_neon_auth' && !row.has_auth_sequence_usage)) {
       throw new Error(`Database runtime role verification failed for ${expectedRole}.`);
     }
   };

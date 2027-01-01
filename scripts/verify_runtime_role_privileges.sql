@@ -125,6 +125,7 @@ SELECT
        AND NOT has_table_privilege(current_user, 'public.gl_accounts', 'INSERT')
        AND NOT has_table_privilege(current_user, 'public.gl_accounts', 'UPDATE')
        AND NOT has_table_privilege(current_user, 'public.gl_accounts', 'DELETE')
+       AND NOT has_sequence_privilege(current_user, 'public.auth_audit_events_id_seq', 'USAGE')
     WHEN :'expected_role' = 'pos_neon_auth'
       THEN has_table_privilege(current_user, 'public.app_users', 'SELECT')
        AND has_table_privilege(current_user, 'public.app_users', 'INSERT')
@@ -142,5 +143,6 @@ SELECT
        AND has_table_privilege(current_user, 'public.auth_rate_limits', 'SELECT')
        AND has_table_privilege(current_user, 'public.auth_rate_limits', 'INSERT')
        AND has_table_privilege(current_user, 'public.auth_rate_limits', 'UPDATE')
+       AND has_sequence_privilege(current_user, 'public.auth_audit_events_id_seq', 'USAGE')
     ELSE false
   END AS required_privileges_ok;

@@ -53,10 +53,6 @@ export async function requireSession(req: AuthenticatedRequest, res: Response, n
       email: row.email,
       isPlatformOwner: row.is_platform_owner,
     };
-    await getAuthPool().query(
-      'UPDATE public.auth_sessions SET last_seen_at=now() WHERE session_token_hash=$1 AND revoked_at IS NULL',
-      [tokenHash],
-    );
     next();
   } catch {
     res.status(503).json({ error: 'Authentication service unavailable.' });

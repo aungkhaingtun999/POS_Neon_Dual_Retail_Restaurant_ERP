@@ -201,6 +201,7 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
 import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { acquireUserAuthorizationLock } from './auth/authorizationLock.ts';
 import { TENANT_OPERATION_ROLES, type TenantOperation } from './auth/tenantRoles.ts';
+import { finishReadOnlyAuthorizationTransaction } from './auth/authorizationTransaction.ts';
 
 export class TenantAuthorizationError extends Error {
   constructor(
@@ -313,8 +314,12 @@ export async function withAuthorizedTenantTransaction<T>(
     // session/user/membership revocation therefore cannot pass this commit point.
     await businessClient.query('COMMIT');
     businessTransactionOpen = false;
-    await authClient.query('COMMIT');
+    // The Auth transaction is read-only and exists only to hold row-share locks
+    // through the Business COMMIT. Roll it back for cleanup; a cleanup failure
+    // destroys the Auth connection but must not misreport committed work as failed.
+    const authClientDestroyed = await finishReadOnlyAuthorizationTransaction(authClient);
     authTransactionOpen = false;
+    if (authClientDestroyed) authClient = null;
     return result;
   } catch (error) {
     if (authTransactionOpen && authClient) await authClient.query('ROLLBACK').catch(() => undefined);

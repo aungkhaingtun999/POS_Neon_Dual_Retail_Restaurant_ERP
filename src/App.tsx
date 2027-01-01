@@ -7,6 +7,7 @@ type Table = { id:string; code:string; name:string; zone:string; seats:number; s
 type Panel = 'retail'|'restaurant';
 type Warehouse = {id:string;name:string;code:string;is_default:boolean};
 type CartLine = {product:Product;quantity:number};
+type KitchenItem = {order_id:string;order_no:string;order_type:string;item_id:string;product_name:string;qty:string|number;course:string;station:string;status:string};
 
 async function api<T>(url:string, init?:RequestInit):Promise<T> {
   const response = await fetch(url,{ credentials:'same-origin', headers:{'Content-Type':'application/json',...(init?.headers??{})},...init });
@@ -31,6 +32,7 @@ export default function App() {
   const [warehouseId,setWarehouseId] = useState('');
   const [cart,setCart] = useState<CartLine[]>([]);
   const [checkoutBusy,setCheckoutBusy] = useState(false);
+  const [kitchenItems,setKitchenItems] = useState<KitchenItem[]>([]);
 
   const checkDatabase = useCallback(async () => {
     setChecking(true);
@@ -57,8 +59,8 @@ export default function App() {
         setWarehouses(stock.warehouses);
         setWarehouseId(current=>current||stock.warehouses.find(w=>w.is_default)?.id||stock.warehouses[0]?.id||'');
       } else {
-        const result=await api<{tables:Table[]}>(`/api/restaurant/tables`);
-        setTables(result.tables);
+        const [result,queue]=await Promise.all([api<{tables:Table[]}>('/api/restaurant/tables'),api<{items:KitchenItem[]}>('/api/restaurant/kitchen-queue')]);
+        setTables(result.tables);setKitchenItems(queue.items);
       }
     } catch(error) { setMessage(error instanceof Error?error.message:'Unable to load workspace.'); }
     finally { setLoading(false); }
@@ -138,7 +140,12 @@ export default function App() {
           </aside>
         </div>
       </>
-      :<div className="table-grid">{tables.length?tables.map(table=><article className="table-tile" key={table.id}><strong>{table.name||table.code}</strong><small>{table.zone} · {table.seats} seats</small><span className={`table-status ${table.status}`}>{table.status}</span></article>):<p className="workspace-empty">No active restaurant tables found for this tenant.</p>}</div>}
+      :<>
+        <h3 className="subheading">Dining tables</h3>
+        <div className="table-grid">{tables.length?tables.map(table=><article className="table-tile" key={table.id}><strong>{table.name||table.code}</strong><small>{table.zone} · {table.seats} seats</small><span className={`table-status ${table.status}`}>{table.status}</span></article>):<p className="workspace-empty">No active restaurant tables found for this tenant.</p>}</div>
+        <h3 className="subheading">Kitchen display queue</h3>
+        <div className="kitchen-list">{kitchenItems.length?kitchenItems.map(item=><article className="kitchen-row" key={item.item_id}><div><strong>{item.product_name}</strong><small>Order {item.order_no} · {item.order_type} · {item.qty} × · {item.station}</small></div><span className={`table-status ${item.status}`}>{item.status}</span><button disabled={item.status==='served'||item.status==='cancelled'} onClick={async()=>{const next=item.status==='pending'?'preparing':item.status==='preparing'?'ready':'served';try{await api(`/api/restaurant/kitchen-items/${item.item_id}/status`,{method:'PATCH',body:JSON.stringify({status:next})});await loadWorkspace();}catch(error){setMessage(error instanceof Error?error.message:'Kitchen update failed.');}}}>{item.status==='pending'?'Start':item.status==='preparing'?'Mark ready':'Serve'}</button></article>):<p className="workspace-empty">No active kitchen items.</p>}</div>
+      </>}
     </section>
     <footer>Independent Neon edition · Original Firebase application remains separate</footer>
   </main>;

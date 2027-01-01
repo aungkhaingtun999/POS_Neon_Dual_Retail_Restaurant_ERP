@@ -38,7 +38,11 @@ export async function createRestaurantOrder(
 ): Promise<{ orderId: string; orderNo: string; total: string }> {
   if (!verifiedTenantId) throw new Error('Verified tenant context is required.');
   if (!input.orderNo?.trim() || !input.items?.length) throw new Error('Order number and items are required.');
+  if (!['dine_in', 'takeaway', 'delivery', 'qr_order'].includes(input.orderType)) throw new Error('Unsupported restaurant order type.');
+  if (input.source && !['pos', 'qr', 'grabfood', 'foodpanda', 'web'].includes(input.source)) throw new Error('Unsupported restaurant order source.');
+  if (!Number.isInteger(input.guestCount ?? 1) || (input.guestCount ?? 1) < 1) throw new Error('Guest count must be a positive whole number.');
   if (input.orderType === 'dine_in' && !input.tableId) throw new Error('Dine-in order requires a table.');
+  if (input.orderType !== 'dine_in' && input.tableId) throw new Error('Only dine-in orders may reserve a restaurant table.');
 
   const lines = input.items.map((item) => {
     if (!item.productId || !Number.isFinite(item.quantity) || item.quantity <= 0) {
@@ -52,12 +56,14 @@ export async function createRestaurantOrder(
     let table: any = null;
     if (input.tableId) {
       const result = await client.query(
-        'SELECT id, status, active_order_id FROM public.restaurant_tables WHERE tenant_id = $1 AND id = $2 AND is_active = true FOR UPDATE',
+        'SELECT id, location_id, status, active_order_id FROM public.restaurant_tables WHERE tenant_id = $1 AND id = $2 AND is_active = true FOR UPDATE',
         [verifiedTenantId, input.tableId],
       );
       table = result.rows[0];
       if (!table) throw new Error('Restaurant table was not found.');
       if (table.status !== 'free' || table.active_order_id) throw new Error('Restaurant table is already occupied or unavailable.');
+      if (input.locationId && table.location_id !== input.locationId) throw new Error('Restaurant table does not belong to the selected location.');
+      if (!input.locationId && table.location_id) throw new Error('A location must be selected for this restaurant table.');
     }
 
     const orderId = randomUUID();

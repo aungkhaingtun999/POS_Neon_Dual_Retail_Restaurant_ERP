@@ -80,6 +80,12 @@ export async function completeRetailCheckout(
   if (paidTotal !== grandTotal) throw new Error('Payment total must equal the checkout total.');
 
   return withTenantTransaction(verifiedTenantId, async (client) => {
+    const warehouse = await client.query(
+      'SELECT id FROM public.warehouses WHERE tenant_id = $1 AND id = $2 AND is_active = true',
+      [verifiedTenantId, input.warehouseId],
+    );
+    if (!warehouse.rowCount) throw new Error('Active warehouse was not found for this tenant.');
+
     // Idempotent retry: return the already committed sale for the same key.
     const existing = await client.query(
       'SELECT id, invoice_no, grand_total::text FROM public.sales WHERE tenant_id = $1 AND idempotency_key = $2 FOR UPDATE',

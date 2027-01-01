@@ -36,3 +36,29 @@ Provisioning that role and rotating the app's `DATABASE_URL` requires a controll
 3. Audit all policy expressions and align tenant GUC naming without widening privileged access.
 4. Add cross-tenant negative tests using the restricted role.
 5. Only then mount business APIs that perform tenant-scoped reads/writes.
+
+
+## Follow-up catalog and application review — 2027-01-01
+
+### gl_accounts decision
+
+A read-only Neon catalog inspection of `public.gl_accounts` confirmed these columns: `account_code` (primary key), `account_name`, `category`, `normal_balance`, and `is_active`. It has no `tenant_id` column and no tenant foreign key. Its structure is consistent with a shared/global chart-of-accounts reference table, not a tenant-owned ledger. RLS being disabled is therefore appropriate for read access to this global reference data.
+
+The runtime role must not mutate this shared chart. Migration 008 now explicitly revokes INSERT/UPDATE/DELETE from `pos_neon_app` and grants SELECT only. This migration remains unapplied.
+
+### Auth and role audit findings
+
+- Migrations 006–007 create `app_users`, `tenant_memberships`, `auth_sessions`, `auth_audit_events`, `platform_owner_authorizations`, and `auth_oauth_transactions` without enabling RLS.
+- Migration 008 grants DML on all existing public tables to the runtime role. Although the role is designed with NOBYPASSRLS, the auth tables above would remain outside tenant RLS. They are currently accessed only by server-side code, but this is broader than an ideal least-privilege boundary and needs a dedicated auth-role / narrowly scoped server-access design before production.
+- `withTenantTransaction` sets `app.role` to the fixed `tenant_member` value. No untrusted request field is used to set it. The optional `withAuthorizedTenantTransaction` helper accepts a server-side role union and currently has no service call sites in the target source tree.
+- Google token verification uses Google's `verifyIdToken` with the configured audience; the callback also checks the state cookie, single-use state transaction, nonce hash, and `email_verified`.
+- Session cookies are HttpOnly, SameSite=Lax, and Secure in production. Session expiry and revocation are checked on protected requests.
+- Explicit Origin-based CSRF validation and login/OAuth rate limiting are not present in the current server middleware. SameSite=Lax is defense-in-depth, not a substitute for the full policy.
+- Cross-tenant negative tests using `pos_neon_app` cannot be run until migration 008 is applied through the approved process and the restricted runtime credential is provisioned out-of-band.
+
+### Release blockers
+
+1. Do not use `pos_backup_owner` in Express; it has BYPASSRLS.
+2. Do not enable business APIs against production until `pos_neon_app` is provisioned and its role flags, table grants, and cross-tenant read/write behavior are verified.
+3. Review the broad auth-table grants and add explicit CSRF and rate limiting before production.
+4. Keep migrations 006–009 unapplied until reviewed and explicitly authorized.

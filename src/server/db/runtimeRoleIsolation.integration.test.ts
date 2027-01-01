@@ -114,6 +114,71 @@ test('Neon runtime role and tenant isolation (synthetic fixtures only)', { skip:
       }
     });
 
+    await t.test('both synthetic fixtures are distinct and tenant B can see only its own product', async () => {
+      assert.notEqual(tenantA, tenantB, 'synthetic tenant IDs must be different');
+      assert.notEqual(productA, productB, 'synthetic product IDs must be different');
+      const client = await business.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenantB]);
+        await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantB]);
+        const own = await client.query('SELECT id,tenant_id FROM public.products WHERE id=$1', [productB]);
+        const other = await client.query('SELECT id FROM public.products WHERE id=$1', [productA]);
+        assert.equal(own.rowCount, 1, 'tenant B synthetic product fixture must exist and be visible');
+        assert.equal(own.rows[0].tenant_id, tenantB);
+        assert.equal(other.rowCount, 0, 'tenant B must not see tenant A product');
+        await client.query('ROLLBACK');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    });
+
+    await t.test('every tenant-owned public table has ENABLE and FORCE RLS', async () => {
+      const result = await business.query(
+        `SELECT c.relname
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname='public' AND c.relkind IN ('r','p')
+            AND EXISTS (
+              SELECT 1 FROM pg_attribute a
+               WHERE a.attrelid=c.oid AND a.attname='tenant_id'
+                 AND a.attnum>0 AND NOT a.attisdropped
+            )
+            AND NOT (c.relrowsecurity AND c.relforcerowsecurity)
+          ORDER BY c.relname`,
+      );
+      assert.deepEqual(result.rows, [], 'all tenant_id tables must enable and force RLS');
+    });
+
+    await t.test('runtime roles cannot execute public SECURITY DEFINER functions', async () => {
+      for (const pool of [business, auth]) {
+        const result = await pool.query(
+          `SELECT p.oid::regprocedure::text AS function_name
+             FROM pg_proc p
+             JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE n.nspname='public' AND p.prosecdef
+              AND has_function_privilege(current_user,p.oid,'EXECUTE')`,
+        );
+        assert.deepEqual(result.rows, [], 'no executable public SECURITY DEFINER functions are allowed');
+      }
+    });
+
+    await t.test('global chart of accounts is read-only for business runtime', async () => {
+      const result = await business.query(
+        `SELECT has_table_privilege(current_user,'public.gl_accounts','SELECT') AS can_read,
+                has_table_privilege(current_user,'public.gl_accounts','INSERT') AS can_insert,
+                has_table_privilege(current_user,'public.gl_accounts','UPDATE') AS can_update,
+                has_table_privilege(current_user,'public.gl_accounts','DELETE') AS can_delete`,
+      );
+      assert.equal(result.rows[0].can_read, true);
+      assert.equal(result.rows[0].can_insert, false);
+      assert.equal(result.rows[0].can_update, false);
+      assert.equal(result.rows[0].can_delete, false);
+    });
+
     await t.test('transaction-local tenant context does not leak to the next transaction', async () => {
       const client = await business.connect();
       try {

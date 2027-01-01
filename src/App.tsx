@@ -33,6 +33,11 @@ export default function App() {
   const [cart,setCart] = useState<CartLine[]>([]);
   const [checkoutBusy,setCheckoutBusy] = useState(false);
   const [kitchenItems,setKitchenItems] = useState<KitchenItem[]>([]);
+  const [restaurantProducts,setRestaurantProducts] = useState<Product[]>([]);
+  const [selectedTableId,setSelectedTableId] = useState('');
+  const [restaurantProductId,setRestaurantProductId] = useState('');
+  const [restaurantQty,setRestaurantQty] = useState(1);
+  const [orderBusy,setOrderBusy] = useState(false);
 
   const checkDatabase = useCallback(async () => {
     setChecking(true);
@@ -60,12 +65,31 @@ export default function App() {
         setWarehouseId(current=>current||stock.warehouses.find(w=>w.is_default)?.id||stock.warehouses[0]?.id||'');
       } else {
         const [result,queue]=await Promise.all([api<{tables:Table[]}>('/api/restaurant/tables'),api<{items:KitchenItem[]}>('/api/restaurant/kitchen-queue')]);
-        setTables(result.tables);setKitchenItems(queue.items);
+        const menu=await api<{products:Product[]}>('/api/retail/products?limit=200');
+        setTables(result.tables);setKitchenItems(queue.items);setRestaurantProducts(menu.products);
       }
     } catch(error) { setMessage(error instanceof Error?error.message:'Unable to load workspace.'); }
     finally { setLoading(false); }
   },[user,panel,search]);
 
+
+
+  async function createRestaurantOrderNow() {
+    const product=restaurantProducts.find(item=>item.id===restaurantProductId);
+    if(!product) {setMessage('Select an available menu product.');return;}
+    setOrderBusy(true);setMessage('');
+    try {
+      const result=await api<{orderNo:string}>('/api/restaurant/orders',{method:'POST',body:JSON.stringify({
+        orderNo:`R-${Date.now()}`,orderType:selectedTableId?'dine_in':'takeaway',
+        tableId:selectedTableId||null,guestCount:1,
+        items:[{productId:product.id,quantity:restaurantQty,unitPrice:Number(product.salePrice),course:'main',station:'hot'}],
+      })});
+      setMessage(`Restaurant order ${result.orderNo} created.`);
+      setRestaurantProductId('');setRestaurantQty(1);
+      await loadWorkspace();
+    } catch(error) {setMessage(error instanceof Error?error.message:'Restaurant order failed.');}
+    finally {setOrderBusy(false);}
+  }
 
   function addToCart(product:Product) {
     setCart(current=>{const found=current.find(line=>line.product.id===product.id);return found?current.map(line=>line.product.id===product.id?{...line,quantity:line.quantity+1}:line):[...current,{product,quantity:1}];});
@@ -141,6 +165,13 @@ export default function App() {
         </div>
       </>
       :<>
+        <h3 className="subheading">Create restaurant order</h3>
+        <div className="order-entry">
+          <label>Menu item<select value={restaurantProductId} onChange={event=>setRestaurantProductId(event.target.value)}><option value="">Select menu item</option>{restaurantProducts.filter(product=>['menu','both'].includes(product.itemType)).map(product=><option key={product.id} value={product.id}>{product.name} · {Number(product.salePrice).toLocaleString()} MMK</option>)}</select></label>
+          <label>Quantity<input type="number" min="1" max="99" value={restaurantQty} onChange={event=>setRestaurantQty(Math.max(1,Math.min(99,Number(event.target.value)||1)))}/></label>
+          <label>Table (optional)<select value={selectedTableId} onChange={event=>setSelectedTableId(event.target.value)}><option value="">Takeaway</option>{tables.filter(table=>table.status==='free').map(table=><option key={table.id} value={table.id}>{table.name||table.code} · {table.zone}</option>)}</select></label>
+          <button disabled={orderBusy||!restaurantProductId} onClick={()=>void createRestaurantOrderNow()}>{orderBusy?'Creating…':'Create order'}</button>
+        </div>
         <h3 className="subheading">Dining tables</h3>
         <div className="table-grid">{tables.length?tables.map(table=><article className="table-tile" key={table.id}><strong>{table.name||table.code}</strong><small>{table.zone} · {table.seats} seats</small><span className={`table-status ${table.status}`}>{table.status}</span></article>):<p className="workspace-empty">No active restaurant tables found for this tenant.</p>}</div>
         <h3 className="subheading">Kitchen display queue</h3>

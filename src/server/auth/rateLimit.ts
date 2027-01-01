@@ -7,7 +7,7 @@ export function createRateLimitBucketKey(bucket: string, clientAddress: string, 
     throw new Error('AUTH_RATE_LIMIT_HMAC_KEY must contain at least 32 characters.');
   }
   return createHmac('sha256', secret)
-    .update(`${bucket}: ${clientAddress}`, 'utf8')
+    .update(`${bucket}:${clientAddress}`, 'utf8')
     .digest('hex');
 }
 
@@ -42,11 +42,11 @@ export function createAuthRateLimiter(
                THEN now()+($3 * interval '1 second')
              ELSE auth_rate_limits.expires_at
            END
-         RETURNING request_count,window_started_at`,
+         RETURNING request_count,window_started_at,(request_count <= $2) AS within_limit`,
         [bucketKey, limit, windowSeconds],
       );
       const row = result.rows[0];
-      if (Number(row.request_count) > limit) {
+      if (!row.within_limit) {
         const resetAt = new Date(row.window_started_at).getTime() + windowSeconds * 1000;
         const retryAfter = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
         res.setHeader('Retry-After', String(retryAfter));

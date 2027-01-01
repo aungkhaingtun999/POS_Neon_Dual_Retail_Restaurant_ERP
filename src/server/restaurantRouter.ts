@@ -5,6 +5,7 @@ import { createRestaurantOrder, listKitchenQueue, transitionKitchenItem, type Ki
 import { settleRestaurantOrder, type RestaurantSettlementInput } from './restaurantSettlementService.ts';
 import { saveRestaurantRecipe, getRecipeConsumptionEstimate } from './restaurantRecipeService.ts';
 import { withTenantTransaction } from './db.ts';
+import { TENANT_OPERATION_ROLES } from './auth/tenantRoles.ts';
 
 export const restaurantRouter = Router();
 restaurantRouter.use(requireSession, requireTenantAccess);
@@ -42,7 +43,7 @@ restaurantRouter.get('/tables', async (req, res) => {
   } catch { res.status(503).json({ error: 'Restaurant tables are temporarily unavailable.' }); }
 });
 
-restaurantRouter.patch('/tables/:tableId/status', requireTenantRoles('owner', 'manager', 'cashier'), async (req, res) => {
+restaurantRouter.patch('/tables/:tableId/status', requireTenantRoles(...TENANT_OPERATION_ROLES.restaurantTableStateUpdate), async (req, res) => {
   const { tenant } = access(req);
   const state = req.body?.status;
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
@@ -56,7 +57,7 @@ restaurantRouter.patch('/tables/:tableId/status', requireTenantRoles('owner', 'm
   }
 });
 
-restaurantRouter.post('/orders', requireTenantRoles('owner', 'manager', 'cashier'), async (req, res) => {
+restaurantRouter.post('/orders', requireTenantRoles(...TENANT_OPERATION_ROLES.restaurantOrderCreate), async (req, res) => {
   const { tenant } = access(req);
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   const body = req.body as Partial<RestaurantOrderInput> | undefined;
@@ -100,7 +101,7 @@ restaurantRouter.get('/kitchen-queue', async (req, res) => {
   } catch { res.status(503).json({ error: 'Kitchen queue is temporarily unavailable.' }); }
 });
 
-restaurantRouter.patch('/kitchen-items/:itemId/status', requireTenantRoles('owner', 'manager', 'kitchen'), async (req, res) => {
+restaurantRouter.patch('/kitchen-items/:itemId/status', requireTenantRoles(...TENANT_OPERATION_ROLES.kitchenItemTransition), async (req, res) => {
   const { tenant } = access(req);
   const status = req.body?.status as KitchenItemStatus;
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
@@ -163,7 +164,7 @@ restaurantRouter.get('/orders/:orderId/summary', async (req, res) => {
   }
 });
 
-restaurantRouter.post('/orders/:orderId/settle', requireTenantRoles('owner', 'manager', 'cashier'), async (req, res) => {
+restaurantRouter.post('/orders/:orderId/settle', requireTenantRoles(...TENANT_OPERATION_ROLES.restaurantSettlement), async (req, res) => {
   const { auth, tenant } = access(req);
   if (!auth || !tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   const body = req.body as Partial<RestaurantSettlementInput> | undefined;
@@ -190,7 +191,7 @@ restaurantRouter.post('/orders/:orderId/settle', requireTenantRoles('owner', 'ma
   }
 });
 
-restaurantRouter.put('/recipes/:menuProductId', requireTenantRoles('owner', 'manager'), async (req, res) => {
+restaurantRouter.put('/recipes/:menuProductId', requireTenantRoles(...TENANT_OPERATION_ROLES.restaurantRecipeSave), async (req, res) => {
   const { tenant } = access(req);
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   const body = req.body;

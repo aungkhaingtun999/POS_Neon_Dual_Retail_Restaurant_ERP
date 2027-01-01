@@ -15,9 +15,43 @@ ALTER ROLE pos_neon_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRL
 GRANT CONNECT ON DATABASE pos_firebase_backup TO pos_neon_app;
 GRANT USAGE ON SCHEMA public TO pos_neon_app;
 
--- Runtime role gets data access but never ownership or schema/role administration.
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO pos_neon_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pos_neon_app;
+-- Business runtime must never access server-managed authentication tables.
+-- Keep this exclusion here as well as in migration 010 so reapplying 008
+-- cannot silently restore auth-table privileges to pos_neon_app.
+DO $
+DECLARE item record;
+BEGIN
+  FOR item IN
+    SELECT tablename
+      FROM pg_tables
+     WHERE schemaname = 'public'
+       AND tablename NOT IN (
+         'app_users','tenant_memberships','auth_sessions','auth_audit_events',
+         'platform_owner_authorizations','auth_oauth_transactions','auth_rate_limits'
+       )
+  LOOP
+    EXECUTE format(
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO pos_neon_app',
+      item.tablename
+    );
+  END LOOP;
+END $;
+
+DO $
+DECLARE item record;
+BEGIN
+  FOR item IN
+    SELECT sequence_name
+      FROM information_schema.sequences
+     WHERE sequence_schema = 'public'
+       AND sequence_name <> 'auth_audit_events_id_seq'
+  LOOP
+    EXECUTE format(
+      'GRANT USAGE, SELECT ON SEQUENCE public.%I TO pos_neon_app',
+      item.sequence_name
+    );
+  END LOOP;
+END $;
 
 -- The catalog inspection confirms gl_accounts is a global chart-of-accounts
 -- reference table (no tenant_id; account_code is its primary key). Runtime

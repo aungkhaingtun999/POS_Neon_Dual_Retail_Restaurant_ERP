@@ -20,6 +20,18 @@ function cookieValue(req: Request, name: string): string | null {
   return null;
 }
 
+export function requireTenantRoles(...allowedRoles: string[]) {
+  const allowed = new Set(allowedRoles);
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const role = req.tenantAccess?.role;
+    if (!role || !allowed.has(role)) {
+      res.status(403).json({ error: 'Your tenant role is not permitted to perform this action.' });
+      return;
+    }
+    next();
+  };
+}
+
 export async function requireSession(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const raw = cookieValue(req, SESSION_COOKIE);
   if (!raw) {

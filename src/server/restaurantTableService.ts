@@ -1,5 +1,6 @@
 import { withAuthorizedTenantTransaction } from './db.ts';
 import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
+import { isRestaurantTableStateReplay } from './restaurantTableStateReplay.ts';
 
 export interface RestaurantTable {
   id: string;
@@ -64,6 +65,19 @@ export async function setRestaurantTableState(
     if (!table) throw new Error('Restaurant table was not found.');
     if (table.status === 'occupied' || table.active_order_id) {
       throw new Error('An occupied table can only be released by the order settlement workflow.');
+    }
+    if (isRestaurantTableStateReplay(table.status, nextState)) {
+      return {
+        id: table.id,
+        locationId: table.location_id,
+        code: table.code,
+        name: table.name,
+        zone: table.zone,
+        seats: table.seats,
+        status: table.status,
+        activeOrderId: table.active_order_id,
+        isActive: table.is_active,
+      };
     }
     await client.query(
       'UPDATE public.restaurant_tables SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2',

@@ -135,8 +135,8 @@ export async function completeRetailCheckout(
           [verifiedTenantId, line.productId, line.quantity, input.warehouseId],
         );
         await client.query(
-          'INSERT INTO public.stock_movements (id, tenant_id, product_id, product_name, warehouse_id, movement_type, qty_change, unit_cost, idempotency_key) SELECT $1, $2, $3, $4, b.warehouse_id, \'sale\', -$5, $6, $7 FROM public.inventory_batches b WHERE b.tenant_id = $2 AND b.product_id = $3 ORDER BY b.received_at LIMIT 1',
-          [randomUUID(), verifiedTenantId, line.productId, product.name, line.quantity, totalCost / line.quantity, `sale:${input.idempotencyKey}:${line.productId}`],
+          'INSERT INTO public.stock_movements (id, tenant_id, product_id, product_name, warehouse_id, movement_type, qty_change, unit_cost, idempotency_key) VALUES ($1,$2,$3,$4,$5,'sale',$6,$7,$8)',
+          [randomUUID(), verifiedTenantId, line.productId, product.name, input.warehouseId, -line.quantity, totalCost / line.quantity, `sale:${input.idempotencyKey}:${line.productId}`],
         );
       }
 

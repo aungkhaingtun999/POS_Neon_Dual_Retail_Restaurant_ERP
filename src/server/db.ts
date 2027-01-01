@@ -8,13 +8,40 @@ if (!connectionString) {
 
 const rejectUnauthorized = process.env.PG_SSL_REJECT_UNAUTHORIZED !== '0';
 
-export const pool = new Pool({
-  connectionString,
+const poolOptions = {
   ssl: { rejectUnauthorized },
   max: Number(process.env.PG_POOL_MAX ?? 10),
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,
-  application_name: 'pos-neon-dual-erp',
+};
+
+export const pool = new Pool({
+  ...poolOptions,
+  connectionString,
+  application_name: 'pos-neon-business-runtime',
+});
+
+// Authentication uses a separate database identity. Never fall back to the
+// business DATABASE_URL: that role must not have auth-table privileges.
+const authConnectionString = process.env.AUTH_DATABASE_URL;
+const authPool = authConnectionString
+  ? new Pool({
+      ...poolOptions,
+      connectionString: authConnectionString,
+      max: Number(process.env.AUTH_PG_POOL_MAX ?? 5),
+      application_name: 'pos-neon-auth-runtime',
+    })
+  : null;
+
+export function getAuthPool(): Pool {
+  if (!authPool) {
+    throw new Error('AUTH_DATABASE_URL is required for authentication operations.');
+  }
+  return authPool;
+}
+
+authPool?.on('error', (error) => {
+  console.error('Unexpected idle authentication database client error:', error.message);
 });
 
 pool.on('error', (error) => {

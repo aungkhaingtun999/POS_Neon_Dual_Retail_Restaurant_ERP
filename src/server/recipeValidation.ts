@@ -1,7 +1,7 @@
 /** Convert a validated numeric(18,3)-compatible quantity into exact thousandths. */
 function toThousandths(value: number | string, field: string): bigint {
   const raw = String(value).trim();
-  const match = raw.match(/^(\\d+)(?:\\.(\\d{0,3}))?$/);
+  const match = raw.match(/^(\d+)(?:\.(\d{0,3}))?$/);
   if (!match) throw new Error(`Invalid ${field}; expected at most three decimal places.`);
   return BigInt(match[1]) * 1000n + BigInt((match[2] ?? '').padEnd(3, '0') || '0');
 }

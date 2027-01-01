@@ -198,3 +198,8 @@
 ### Stock movement runtime privilege integration coverage — 2027-01-02
 - Extended the explicitly opt-in Neon runtime-role integration suite to include `stock_movements` in the auth/business table isolation matrix.
 - Added assertions that `pos_neon_app` has SELECT and INSERT on the ledger but does not have UPDATE, DELETE or TRUNCATE. The test is skipped by default and requires the dedicated synthetic staging Neon integration opt-in; it has not been run against a live database in this work session.
+
+### Serialize recipe mutation with restaurant settlement — 2027-01-02
+- A deeper race review found that settlement pre-locked current recipe ingredient products but not the menu parent products. A recipe save could therefore change the recipe between settlement's product-lock discovery and the helper's recipe read.
+- Settlement now pre-locks the complete set of menu parent products plus current recipe ingredient products, deduplicated by the SQL result and ordered globally by product ID, before reading/consuming recipes. Recipe save locks its parent + ingredient product set in the same global order.
+- This makes recipe replacement/creation serialize against settlement at the product-lock boundary and closes the identified source-level gap. It still requires a disposable-database concurrency test; no live Neon transaction test was run.

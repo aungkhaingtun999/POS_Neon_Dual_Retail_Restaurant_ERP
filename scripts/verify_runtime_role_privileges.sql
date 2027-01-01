@@ -32,6 +32,18 @@ SELECT
 FROM pg_roles r
 WHERE r.rolname = current_user;
 
+-- Runtime roles must not execute public SECURITY DEFINER functions unless
+-- a separately reviewed exception is granted. This query is read-only.
+SELECT p.oid::regprocedure AS function_name,
+       p.prosecdef AS security_definer,
+       has_function_privilege(current_user,p.oid,'EXECUTE') AS can_execute
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='public'
+   AND p.prosecdef
+   AND has_function_privilege(current_user,p.oid,'EXECUTE')
+ ORDER BY function_name;
+
 -- Table access must be one-sided: business role has no auth-table privileges;
 -- auth role has no business-table privileges.
 WITH classified AS (

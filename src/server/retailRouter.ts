@@ -27,7 +27,7 @@ retailRouter.get('/products', async (req, res) => {
   try {
     const products = await listRetailProducts(auth, tenant.tenantId, { search, activeOnly: true, limit });
     res.json({ products });
-  } catch {
+  } catch (error) {
     res.status(responseStatus(error, 503)).json({ error: error instanceof Error ? error.message : 'Retail catalog is temporarily unavailable.' });
   }
 });

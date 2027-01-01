@@ -90,7 +90,10 @@ export async function saveRestaurantRecipe(
         [recipeId, verifiedTenantId, input.menuProductId, yieldQuantity, input.instructions ?? null],
       );
     }
-    for (const ingredient of input.ingredients) {
+    // Persist the validated canonical list, not the raw caller payload.
+    // This keeps the exact validated quantities and normalized units aligned
+    // with the replay comparison and the ingredient rows written to PostgreSQL.
+    for (const ingredient of ingredients) {
       await client.query(
         'INSERT INTO public.recipe_ingredients (id, tenant_id, recipe_id, ingredient_product_id, qty, unit) VALUES ($1,$2,$3,$4,$5,$6)',
         [randomUUID(), verifiedTenantId, recipeId, ingredient.ingredientProductId, ingredient.quantity, ingredient.unit.trim()],

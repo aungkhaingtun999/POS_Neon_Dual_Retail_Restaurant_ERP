@@ -35,6 +35,40 @@ export async function withTenantTransaction<T>(
     await client.query('BEGIN');
     // Transaction-local context prevents tenant identity leaking through pooled sessions.
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+    // Legacy policies in the current schema also reference app.tenant_id.
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await client.query("SELECT set_config('app.role', 'tenant_member', true)");
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Runs a request-scoped tenant query with both tenant GUC names used by
+ * the current schema's RLS policies. This is defense-in-depth only:
+ * the application DB role MUST have BYPASSRLS=false before production use.
+ */
+export async function withAuthorizedTenantTransaction<T>(
+  tenantId: string,
+  appRole: 'tenant_member' | 'tenant_owner' | 'platform_admin',
+  work: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  if (!tenantId || tenantId.trim().length === 0) {
+    throw new Error('A verified tenant ID is required.');
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      "SELECT set_config('app.current_tenant_id', $1, true), set_config('app.tenant_id', $1, true), set_config('app.role', $2, true)",
+      [tenantId, appRole],
+    );
     const result = await work(client);
     await client.query('COMMIT');
     return result;

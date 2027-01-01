@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 type DbStatus = { ok:boolean; connected?:boolean; provider?:string; database?:string; postgresVersion?:string; missingTables?:string[]; error?:string };
 type User = { id:string; email:string };
-type Product = { id:string; sku?:string; barcode?:string; name:string; category_name?:string; price?:string|number; selling_price?:string|number; stock_qty?:string|number; track_stock?:boolean };
+type Product = { id:string; sku:string; barcode:string|null; name:string; itemType:string; unit:string; salePrice:string; costPrice:string; trackStock:boolean; isActive:boolean; categoryId:string|null };
 type Table = { id:string; code:string; name:string; zone:string; seats:number; status:string; activeOrderId:string|null };
 type Panel = 'retail'|'restaurant';
 
@@ -96,7 +96,7 @@ export default function App() {
       {!user?<p className="workspace-empty">Sign in with Google to access an approved tenant workspace. Verified identity alone does not grant tenant access.</p>
       :loading?<p className="workspace-empty">Loading secure tenant data…</p>
       :message?<p className="workspace-error">{message}</p>
-      :panel==='retail'?<div className="data-list">{products.length?products.map(product=><article className="data-row" key={product.id}><div><strong>{product.name}</strong><small>{product.sku??product.barcode??product.category_name??'Product'}</small></div><strong>{Number(product.selling_price??product.price??0).toLocaleString()} MMK</strong></article>):<p className="workspace-empty">No active products found for this tenant.</p>}</div>
+      :panel==='retail'?<div className="data-list">{products.length?products.map(product=><article className="data-row" key={product.id}><div><strong>{product.name}</strong><small>{product.sku||product.barcode||product.itemType}</small></div><strong>{Number(product.salePrice??0).toLocaleString()} MMK</strong></article>):<p className="workspace-empty">No active products found for this tenant.</p>}</div>
       :<div className="table-grid">{tables.length?tables.map(table=><article className="table-tile" key={table.id}><strong>{table.name||table.code}</strong><small>{table.zone} · {table.seats} seats</small><span className={`table-status ${table.status}`}>{table.status}</span></article>):<p className="workspace-empty">No active restaurant tables found for this tenant.</p>}</div>}
     </section>
     <footer>Independent Neon edition · Original Firebase application remains separate</footer>

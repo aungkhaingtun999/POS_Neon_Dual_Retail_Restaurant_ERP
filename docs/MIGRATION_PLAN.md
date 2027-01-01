@@ -207,3 +207,8 @@
 ### Stock movement tenant-context integration coverage — 2027-01-02
 - Added an opt-in integration assertion that the business runtime role sees zero stock movement rows when no transaction-local tenant context is set. This complements the catalog ENABLE/FORCE RLS check and the ledger-specific SELECT/INSERT-only privilege assertions.
 - Live tenant A/B ledger-row isolation still requires dedicated synthetic movement fixtures in a disposable Neon database; no live Neon test was run.
+
+### Preserve stock movement append-only grants when runtime role migration is reapplied — 2027-01-02
+- Audit found migration 008's dynamic table-grant loop would include `stock_movements` if migration 008 were ever reapplied after migration 011, potentially restoring UPDATE and DELETE to `pos_neon_app`.
+- Added `stock_movements` to migration 008's exclusion list. Migration 011 remains the explicit source of SELECT/INSERT-only ledger grants and revokes UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER.
+- This is a source-level migration-order hardening only. No migration was executed against Neon; inspect existing role/table privileges before any future apply.

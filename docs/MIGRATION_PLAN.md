@@ -185,3 +185,8 @@
 ### Retail stock movement traceability — 2027-01-02
 - Retail FIFO movement inserts now populate `stock_movements.ref_no` with the checkout invoice number, matching the ledger's intended human-auditable reference field. The tenant-scoped idempotency key remains the machine replay guard.
 - This change is source-only and has not been exercised against Neon. The stock movement migration remains unapplied.
+
+### Recipe mutation / settlement product-lock ordering — 2027-01-02
+- Follow-up deadlock review found recipe save previously locked the menu parent first and then ingredient products in caller-provided order, while settlement pre-locks all ingredient products in sorted product-ID order. For products that can serve as both menu and ingredient, this allowed an avoidable inconsistent lock-order pattern.
+- Recipe save now collects the parent and all ingredient product IDs, deduplicates and sorts them, then acquires the complete set with one ordered `FOR UPDATE` query before recipe-row mutation. Validation uses the locked product rows. This aligns product lock ordering with Retail checkout and Restaurant settlement.
+- This reduces one identified source-level lock-order inversion; it does not prove global deadlock freedom. Any future inventory or recipe writer must follow the same product-first, sorted-ID protocol, and concurrent transaction tests against a disposable database are still required.

@@ -4,6 +4,7 @@ import { listRestaurantTables, setRestaurantTableState } from './restaurantTable
 import { createRestaurantOrder, listKitchenQueue, transitionKitchenItem, type KitchenItemStatus, type RestaurantOrderInput } from './restaurantService.ts';
 import { settleRestaurantOrder, type RestaurantSettlementInput } from './restaurantSettlementService.ts';
 import { saveRestaurantRecipe, getRecipeConsumptionEstimate } from './restaurantRecipeService.ts';
+import { withTenantTransaction } from './db.ts';
 
 export const restaurantRouter = Router();
 restaurantRouter.use(requireSession, requireTenantAccess);
@@ -17,7 +18,7 @@ restaurantRouter.get('/menu', async (req, res) => {
   const { tenant } = access(req);
   if (!tenant) { res.status(403).json({ error: 'Tenant access is required.' }); return; }
   try {
-    const result = await (await import('./db.ts')).withTenantTransaction(tenant.tenantId, (client) =>
+    const result = await withTenantTransaction(tenant.tenantId, (client) =>
       client.query(
         `SELECT id,sku,name,item_type,sale_price::text AS sale_price
            FROM public.products

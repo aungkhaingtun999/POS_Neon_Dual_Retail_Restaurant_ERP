@@ -8,6 +8,7 @@ type Panel = 'retail'|'restaurant';
 type Warehouse = {id:string;name:string;code:string;is_default:boolean};
 type CartLine = {product:Product;quantity:number};
 type KitchenItem = {order_id:string;order_no:string;order_type:string;item_id:string;product_name:string;qty:string|number;course:string;station:string;status:string};
+type RestaurantOrderSummary = {id:string;orderNo:string;orderType:string;status:string;paidStatus:string;subtotal:string;discountAmount:string;serviceCharge:string;taxAmount:string;total:string;tableName:string|null;tableCode:string|null;invoiceNo:string|null;items:Array<{id:string;productName:string;qty:string;unitPrice:string;course:string;status:string}>};
 
 async function api<T>(url:string, init?:RequestInit):Promise<T> {
   const response = await fetch(url,{ credentials:'same-origin', headers:{'Content-Type':'application/json',...(init?.headers??{})},...init });
@@ -38,6 +39,9 @@ export default function App() {
   const [restaurantProductId,setRestaurantProductId] = useState('');
   const [restaurantQty,setRestaurantQty] = useState(1);
   const [orderBusy,setOrderBusy] = useState(false);
+  const [billOrderId,setBillOrderId] = useState('');
+  const [billSummary,setBillSummary] = useState<RestaurantOrderSummary|null>(null);
+  const [settlementBusy,setSettlementBusy] = useState(false);
 
   const checkDatabase = useCallback(async () => {
     setChecking(true);
@@ -65,14 +69,42 @@ export default function App() {
         setWarehouseId(current=>current||stock.warehouses.find(w=>w.is_default)?.id||stock.warehouses[0]?.id||'');
       } else {
         const [result,queue]=await Promise.all([api<{tables:Table[]}>('/api/restaurant/tables'),api<{items:KitchenItem[]}>('/api/restaurant/kitchen-queue')]);
-        const menu=await api<{products:Product[]}>('/api/restaurant/menu');
+        const [menu,stock]=await Promise.all([api<{products:Product[]}>('/api/restaurant/menu'),api<{warehouses:Warehouse[]}>('/api/retail/warehouses')]);
         setTables(result.tables);setKitchenItems(queue.items);setRestaurantProducts(menu.products);
+        setWarehouses(stock.warehouses);
+        setWarehouseId(current=>current||stock.warehouses.find(w=>w.is_default)?.id||stock.warehouses[0]?.id||'');
       }
     } catch(error) { setMessage(error instanceof Error?error.message:'Unable to load workspace.'); }
     finally { setLoading(false); }
   },[user,panel,search]);
 
 
+
+  async function reviewRestaurantBill(orderId:string) {
+    setBillOrderId(orderId);setBillSummary(null);setMessage('');
+    try {
+      const result=await api<{order:RestaurantOrderSummary}>(`/api/restaurant/orders/${encodeURIComponent(orderId)}/summary`);
+      setBillSummary(result.order);
+    } catch(error) {setMessage(error instanceof Error?error.message:'Unable to load restaurant bill.');}
+  }
+
+  async function settleRestaurantBill() {
+    if(!billSummary||!warehouseId) {setMessage('Select an active warehouse before settlement.');return;}
+    if(billSummary.paidStatus==='paid') {setMessage('This restaurant order is already paid.');return;}
+    setSettlementBusy(true);setMessage('');
+    try {
+      const result=await api<{invoiceNo:string;total:string;replayed:boolean}>(`/api/restaurant/orders/${encodeURIComponent(billSummary.id)}/settle`,{
+        method:'POST',body:JSON.stringify({
+          warehouseId,invoiceNo:`R-${Date.now()}`,currency:'MMK',
+          payments:[{method:'cash',amount:Number(billSummary.total)}],
+        }),
+      });
+      setMessage(`Restaurant settlement ${result.replayed?'confirmed':'completed'}: ${result.invoiceNo} · ${Number(result.total).toLocaleString()} MMK`);
+      setBillSummary(null);setBillOrderId('');
+      await loadWorkspace();
+    } catch(error) {setMessage(error instanceof Error?error.message:'Restaurant settlement failed.');}
+    finally {setSettlementBusy(false);}
+  }
 
   async function createRestaurantOrderNow() {
     const product=restaurantProducts.find(item=>item.id===restaurantProductId);
@@ -172,6 +204,16 @@ export default function App() {
           <label>Table (optional)<select value={selectedTableId} onChange={event=>setSelectedTableId(event.target.value)}><option value="">Takeaway</option>{tables.filter(table=>table.status==='free').map(table=><option key={table.id} value={table.id}>{table.name||table.code} · {table.zone}</option>)}</select></label>
           <button disabled={orderBusy||!restaurantProductId} onClick={()=>void createRestaurantOrderNow()}>{orderBusy?'Creating…':'Create order'}</button>
         </div>
+        <h3 className="subheading">Restaurant bills & settlement</h3>
+        <div className="bill-list">{[...new Map(kitchenItems.map(item=>[item.order_id,item])).values()].map(item=><article className="kitchen-row" key={item.order_id}><div><strong>Order {item.order_no}</strong><small>{item.order_type} · {item.status}</small></div><button onClick={()=>void reviewRestaurantBill(item.order_id)}>{billOrderId===item.order_id?'Refresh bill':'Review bill'}</button></article>)}</div>
+        {billSummary&&<aside className="cart-panel bill-panel"><h3>Bill · {billSummary.orderNo}</h3>
+          <p>{billSummary.tableName||billSummary.tableCode||'Takeaway'} · {billSummary.paidStatus}</p>
+          {billSummary.items.filter(item=>item.status!=='cancelled').map(item=><div className="cart-line" key={item.id}><span>{item.productName}<small>{item.qty} × {Number(item.unitPrice).toLocaleString()} MMK</small></span><strong>{(Number(item.qty)*Number(item.unitPrice)).toLocaleString()} MMK</strong></div>)}
+          <div className="cart-total"><span>Amount due</span><strong>{Number(billSummary.total).toLocaleString()} MMK</strong></div>
+          <label>Stock warehouse<select value={warehouseId} onChange={event=>setWarehouseId(event.target.value)}><option value="">Select warehouse</option>{warehouses.map(w=><option key={w.id} value={w.id}>{w.name} ({w.code})</option>)}</select></label>
+          <button className="checkout-button" disabled={settlementBusy||billSummary.paidStatus==='paid'||billSummary.paidStatus==='voided'||!warehouseId} onClick={()=>void settleRestaurantBill()}>{settlementBusy?'Settling…':'Settle cash & release table'}</button>
+          <small className="cart-note">Server uses the locked order total, consumes recipe ingredients FIFO and releases the table only after successful settlement. Cash only; no live payment gateway.</small>
+        </aside>}
         <h3 className="subheading">Dining tables</h3>
         <div className="table-grid">{tables.length?tables.map(table=><article className="table-tile" key={table.id}><strong>{table.name||table.code}</strong><small>{table.zone} · {table.seats} seats</small><span className={`table-status ${table.status}`}>{table.status}</span></article>):<p className="workspace-empty">No active restaurant tables found for this tenant.</p>}</div>
         <h3 className="subheading">Kitchen display queue</h3>

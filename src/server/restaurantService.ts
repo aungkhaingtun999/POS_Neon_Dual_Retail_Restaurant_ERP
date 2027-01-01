@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { withTenantTransaction } from './db.ts';
 import { validateRestaurantOrderHeader } from './restaurantValidation.ts';
+import { roundMoneyHalfUp } from './money.ts';
+import { validateStockQuantity } from './quantity.ts';
 
 export type RestaurantOrderType = 'dine_in' | 'takeaway' | 'delivery' | 'qr_order';
 export type KitchenItemStatus = 'pending' | 'preparing' | 'ready' | 'served' | 'cancelled';
@@ -28,8 +30,7 @@ export interface RestaurantOrderInput {
 }
 
 function amount(value: number): number {
-  if (!Number.isFinite(value) || value < 0) throw new Error('Invalid monetary amount.');
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  return roundMoneyHalfUp(value, 'restaurant amount');
 }
 
 /** Tenant ID must be derived from a server-verified authenticated principal. */
@@ -42,10 +43,10 @@ export async function createRestaurantOrder(
   validateRestaurantOrderHeader(input);
 
   const lines = input.items.map((item) => {
-    if (!item.productId || !Number.isFinite(item.quantity) || item.quantity <= 0) {
+    if (!item.productId) {
       throw new Error('Invalid menu item or quantity.');
     }
-    return { ...item, unitPrice: amount(item.unitPrice) };
+    return { ...item, quantity: validateStockQuantity(item.quantity), unitPrice: amount(item.unitPrice) };
   });
   const subtotal = amount(lines.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0));
 

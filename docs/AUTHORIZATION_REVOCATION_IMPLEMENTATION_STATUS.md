@@ -1,61 +1,55 @@
 # Authorization Boundary — Implementation Status
 
-**Reviewed feature-branch HEAD:** `f0eb2e0ecd08b5749feaeaa9eecb7b5a16b2f41a`  
-**PR #1:** Open / Draft / not merged  
-**Database state:** No Neon connection, SQL, or migration executed during this review.
+**Reviewed PR head:** `833dcedc801318f651977718daffdff692589948`
+**PR #1:** Open / Draft / not merged
+**Database state:** No Neon connection, SQL, RPC, or migration executed during this review.
 
 ## Implemented in application source
 
-- Every one of the 13 tenant-scoped retail/restaurant transaction entry points now requires an internal verified principal, tenant ID, and server-owned operation key.
-- The principal includes the hash of the exact authenticated session token. It must never be returned to clients or logged.
-- The transaction boundary starts a Business transaction, obtains the namespaced per-user transaction advisory lock, then opens an Auth transaction.
-- It revalidates the exact session, active user, exact active membership, single-active-membership invariant, and operation-specific role. Session, user, and matching membership rows are held with `FOR SHARE` until the protected Business transaction commits.
-- Tenant lifecycle and the selected latest subscription row are rechecked and share-locked in the Business transaction. Entitlement uses PostgreSQL transaction time.
-- Runtime startup verification fails closed if the Business runtime role lacks the required advisory-lock function privilege.
-- Unit tests and the exact-HEAD GitHub Actions workflows pass. The opt-in Neon integration suite remains unexecuted.
+- All 13 tenant-scoped retail/restaurant transaction entry points require an internal verified principal, tenant ID, and server-owned operation key.
+- The principal carries the hash of the exact authenticated session token internally. It must never be returned to clients or logged.
+- Each protected operation opens a Business transaction, acquires a namespaced per-user transaction-scoped advisory lock, then opens an Auth transaction.
+- It revalidates the exact live session, active user, exact active membership, single-active-membership invariant, and operation-specific role. The session, user, and matching membership rows are held with `FOR SHARE` until protected Business work commits.
+- Tenant lifecycle and the currently selected latest subscription row are rechecked and share-locked in the Business transaction. Entitlement is evaluated using PostgreSQL transaction time.
+- Business runtime startup verification fails closed if the restricted business role lacks execute privilege for the required advisory-lock function.
+- Logout now uses the same per-user Business advisory lock, rechecks the exact live session in the Auth database, commits the Auth revocation while the Business lock is still held, and returns HTTP 503 if server-side revocation cannot be confirmed.
+- The exact PR head has passing GitHub Actions checks for TypeScript, unit tests, and production build. These checks are not live Neon integration proof.
 
-## Logout audit
+## Logout coordination
 
-The current `POST /logout` route performs a direct Auth-database UPDATE of the session row. Because a protected operation holds that exact session row with `FOR SHARE`, a concurrent logout UPDATE waits until the protected Business transaction commits or rolls back. This gives row-level serialization for that exact session, but logout does not yet use the per-user Business advisory-lock protocol.
+`revokeSessionWithAuthorizationLock()` first performs a non-authoritative lookup only to discover the immutable user ID. It then acquires the Business advisory lock and re-reads the exact session by token hash and user ID with `FOR UPDATE`. It revokes exactly one active, unexpired session and commits the Auth mutation before releasing the Business lock.
 
-Important response-contract limitation: the logout handler catches Auth database failures, still clears the browser cookie, and returns HTTP 204. Therefore HTTP 204 currently confirms a local browser-cookie clear attempt, **not** confirmed server-side session revocation. If the Auth DB is unavailable, the server-side session may remain active until expiry. Do not describe that case as successful revocation.
+The logout route always attempts to clear the browser cookie. HTTP 204 means the server-side session was revoked or was already absent/revoked. If the coordinated database operation fails, the route returns HTTP 503 and explicitly says that local cookie clearing does not confirm server-side revocation. The helper has unit tests for lock/recheck/commit order, absent sessions, sessions revoked before recheck, and failed revocation.
 
-## OAuth callback audit
+Commit-order limitation: if Auth COMMIT succeeds but Business COMMIT subsequently reports failure, the session may already be revoked although the caller receives an error. Retrying is safe at the session-revocation level because an already-revoked session returns false, but this outcome still needs an explicit operational contract and telemetry.
 
-The callback upserts the authenticated `app_users` row and creates a new session in an Auth transaction. A protected operation holds the matching user row with `FOR SHARE`, so an update of that existing user row waits for the protected transaction. The callback does not mutate tenant membership.
+## OAuth callback concurrency audit
 
-The callback does not currently acquire the Business advisory lock. Concurrent first-time OAuth callbacks and the exact ordering of user bootstrap / platform-owner authorization need dedicated tests. Do not assume this path has been proven deadlock-free merely from source inspection.
+The callback consumes the single-use OAuth state in a short transaction before calling Google. It then verifies the ID token and nonce outside database transactions, and opens a separate Auth transaction for user upsert, optional configured-owner ledger bootstrap, membership read, session creation, and audit writes.
 
-## Remaining race conditions / unproven guarantees
+The callback does not mutate tenant membership. For an existing Google subject, the `INSERT ... ON CONFLICT (google_sub) DO UPDATE` takes the user-row write lock; protected tenant operations hold that same `app_users` row with `FOR SHARE` until their Business transaction commits. Thus those existing-user updates are row-serialized against protected operations. Concurrent first-time callbacks for the same Google subject are also serialized by the unique `google_sub` conflict path. This is a source-level PostgreSQL locking analysis, not a live two-pool concurrency test.
 
-1. **Membership insertion:** the transaction-time query locks the matching membership row, but a future concurrent INSERT of another active membership does not necessarily conflict with that row lock. The active-membership count could therefore race unless every membership grant/create path takes the same per-user Business advisory lock. No membership administration endpoint is currently registered; any future endpoint, worker, or script must follow this protocol.
-2. **New subscription insertion:** the transaction locks the tenant row with `FOR SHARE` and the currently selected subscription row with `FOR SHARE`. Updates to those exact rows wait, but a concurrent INSERT of a new subscription row may not conflict with those locks. Every subscription creation/replacement writer needs a documented tenant-level serialization protocol, or the transaction boundary must be strengthened to prevent a newly inserted row becoming the latest entitlement record during an operation.
-3. **Logout response:** cookie clearing and confirmed server-side revocation are not distinguished by the current HTTP response.
-4. **OAuth concurrency:** no deterministic test yet covers simultaneous first-time callbacks or callback/update ordering.
-5. **Out-of-band writers:** privileged database owners and scripts can bypass application advisory locks and row-lock protocols. Any strict guarantee must state this operational limitation.
-6. **Commit ambiguity:** protected Business work commits while Auth row locks are still held, then the Auth read-only transaction commits. If the Auth COMMIT reports an error after the Business COMMIT succeeded, the caller may see an error even though the business operation committed. This requires an explicit idempotency / uncertain-commit handling policy before claiming end-to-end exactly-once behavior.
-7. **Live Neon behavior:** restricted-role advisory-lock privilege, cross-pool blocking order, RLS behavior, and actual revocation races have not been verified against a dedicated synthetic Neon branch.
+The callback does not need to take the Business advisory lock merely to create a new session: it does not mutate an existing session, membership, tenant, or subscription. A newly created session cannot authorize a business operation until a later protected transaction revalidates it. Any future callback behavior that changes membership, user status, tenant lifecycle, or entitlement must join the appropriate mutation protocol before it is added.
 
-## Next verification / implementation gates
+## Remaining race conditions and unproven guarantees
 
-- Add deterministic two-pool tests for logout versus an in-flight business transaction, membership downgrade/revoke, user suspension, tenant suspension, subscription update and subscription insertion, and simultaneous OAuth callbacks.
-- Define and implement the logout response contract so server revocation failure cannot be mistaken for confirmed revocation.
-- Coordinate all membership and subscription writers with the relevant advisory/row-lock protocol before claiming strict revocation consistency.
-- Run the opt-in integration suite only on a dedicated synthetic Neon test branch using the documented `TEST_DATABASE_URL` and `TEST_AUTH_DATABASE_URL` variables and synthetic fixtures. Never use production or customer data.
+1. **Membership insertion / additional active membership:** the protected query locks the matching membership row and checks that exactly one active membership exists. A concurrent INSERT of a second active membership does not necessarily conflict with that row lock. There is no registered membership administration route today. Any future grant/create worker, route, or script must serialize on the same per-user Business advisory lock before changing active memberships. Until then, the single-active-membership invariant is not protected against an out-of-band or newly introduced concurrent insert.
+2. **Membership revoke / downgrade:** there is no registered membership mutation endpoint today. Updates to the matching membership row conflict with the protected transaction's `FOR SHARE` lock, but any future mutation path must also acquire the per-user advisory lock first to establish one consistent ordering with logout and protected operations.
+3. **User suspension:** updating the matching `app_users` row conflicts with the protected transaction's `FOR SHARE` lock. A future user-status mutation path must acquire the same per-user advisory lock first; no such registered administration route is currently present.
+4. **Tenant lifecycle:** the tenant row is held `FOR SHARE` while protected work runs, so an UPDATE/DELETE of that row waits. All tenant lifecycle mutation paths must preserve this row-lock ordering.
+5. **Subscription replacement / insertion:** the currently selected subscription row is held `FOR SHARE`, but inserting a newer subscription row may not conflict with that row lock. A tenant-level serialization mechanism is required for every subscription create/replace path before claiming that entitlement changes are serialized with protected writes.
+6. **Out-of-band writers:** privileged database owners, manual SQL, migrations, and scripts can bypass application advisory locks. Application-level guarantees apply only when every relevant writer follows the protocol; privileged bypass must be treated as an explicit break-glass exception.
+7. **Commit ambiguity:** protected Business work commits while Auth rows remain share-locked, then the read-only Auth transaction commits. If the Auth COMMIT reports an error after Business COMMIT succeeded, the caller may see an error although the business operation committed. Exactly-once claims require explicit idempotency and uncertain-commit handling.
+8. **Live Neon behavior:** restricted-role advisory-lock privilege, cross-pool blocking order, RLS behavior, and actual logout/business concurrency have not been verified on a dedicated synthetic Neon branch.
+
+## Required next gates
+
+- Add deterministic two-pool integration tests for logout versus in-flight business work; membership downgrade/revoke and concurrent additional-membership insertion; user suspension; tenant suspension; subscription update and insertion; and concurrent first-time OAuth callbacks.
+- Before implementing any membership or subscription mutation route, define its lock ordering and ensure it uses the same per-user or tenant-level serialization protocol as protected operations.
+- Resolve and document the Business-COMMIT/Auth-COMMIT ambiguity, including idempotency behavior for every protected write.
+- Run live tests only with the explicit opt-in variables and separate `TEST_DATABASE_URL` / `TEST_AUTH_DATABASE_URL` against a dedicated synthetic Neon test branch. Never use production or customer data.
 - Do not execute migrations, SQL, or RPC without explicit approval. Do not deploy production. Keep PR #1 Draft/Open and Main read-only.
 
-## Logout coordination implementation checkpoint
+## Release statement
 
-At feature-branch commit `f0eb2e0ecd08b5749feaeaa9eecb7b5a16b2f41a`:
-
-- Added `revokeSessionWithAuthorizationLock()`. It performs a non-authoritative lookup only to discover the immutable user ID, acquires the same Business transaction-scoped advisory lock as protected tenant operations, then re-reads and locks the exact live session in the Auth database before revoking it.
-- The Auth revocation commits while the Business advisory lock is still held. This prevents a later protected operation from passing its transaction-time session revalidation between the revocation commit and lock release.
-- Updated `POST /logout` to always attempt browser-cookie clearing but return HTTP 503 if coordinated server-side revocation cannot be confirmed. HTTP 204 now means the session was revoked or was already absent/revoked.
-- Added unit tests for lock/recheck/commit ordering, already-absent sessions, sessions revoked before the authoritative recheck, and failed revocation rollback.
-
-Limits remain:
-- This is source and unit-test coverage, not live two-pool Neon concurrency proof.
-- The OAuth callback still does not acquire the Business advisory lock.
-- Membership insert/revoke and subscription insert/update paths are not fully coordinated or represented by current admin routes.
-- Out-of-band privileged database writers can bypass app-level coordination.
-- Do not claim strict global revocation consistency until all writer paths and deterministic Neon concurrency cases are covered.
+The application source and CI checks are progressing, but strict global revocation consistency and live Neon RLS/concurrency behavior are **not yet proven**. Do not describe the authorization boundary as production-ready until the outstanding writer-path audit, deterministic synthetic integration tests, restricted-role checks, and uncertain-commit policy are complete.

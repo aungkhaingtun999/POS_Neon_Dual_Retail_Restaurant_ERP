@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireSession, requireTenantAccess, type AuthenticatedRequest } from './auth/middleware.ts';
+import { requireSession, requireTenantAccess, requireTenantRoles, type AuthenticatedRequest } from './auth/middleware.ts';
 import { listRetailProducts } from './retailCatalogService.ts';
 import { withTenantTransaction } from './db.ts';
 import { completeRetailCheckout, type RetailCheckoutInput } from './retailCheckoutService.ts';
@@ -41,7 +41,7 @@ retailRouter.get('/warehouses', async (req, res) => {
   }
 });
 
-retailRouter.post('/checkout', async (req, res) => {
+retailRouter.post('/checkout', requireTenantRoles('owner', 'manager', 'cashier'), async (req, res) => {
   const auth = (req as AuthenticatedRequest).auth;
   const tenant = (req as AuthenticatedRequest).tenantAccess;
   if (!auth || !tenant) {

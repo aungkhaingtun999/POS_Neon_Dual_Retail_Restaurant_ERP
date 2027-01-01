@@ -37,11 +37,16 @@ export async function saveRestaurantRecipe(
 
     for (const ingredient of input.ingredients) {
       const result = await client.query(
-        "SELECT id, item_type, is_active FROM public.products WHERE tenant_id = $1 AND id = $2 FOR SHARE",
+        "SELECT id, item_type, unit, is_active FROM public.products WHERE tenant_id = $1 AND id = $2 FOR SHARE",
         [verifiedTenantId, ingredient.ingredientProductId],
       );
       if (!result.rows[0] || !result.rows[0].is_active || !['ingredient', 'both'].includes(result.rows[0].item_type)) {
         throw new Error('Recipe ingredient must be an active ingredient product in this tenant.');
+      }
+      // Recipe quantities are consumed directly from inventory; until an explicit
+      // unit-conversion model exists, require the recipe and stock base units to match.
+      if (String(result.rows[0].unit).trim().toUpperCase() !== ingredient.unit.trim().toUpperCase()) {
+        throw new Error('Recipe ingredient unit must match the product stock unit.');
       }
     }
 
@@ -97,13 +102,16 @@ export async function consumeRestaurantRecipeIngredientsInTransaction(
   if (!recipe) return [];
 
   const ingredients = await client.query(
-    'SELECT ri.ingredient_product_id, ri.qty, p.name, p.track_stock FROM public.recipe_ingredients ri JOIN public.products p ON p.tenant_id = ri.tenant_id AND p.id = ri.ingredient_product_id WHERE ri.tenant_id = $1 AND ri.recipe_id = $2 ORDER BY ri.ingredient_product_id FOR SHARE OF p',
+    'SELECT ri.ingredient_product_id, ri.qty, ri.unit AS recipe_unit, p.name, p.unit AS stock_unit, p.track_stock FROM public.recipe_ingredients ri JOIN public.products p ON p.tenant_id = ri.tenant_id AND p.id = ri.ingredient_product_id WHERE ri.tenant_id = $1 AND ri.recipe_id = $2 ORDER BY ri.ingredient_product_id FOR SHARE OF p',
     [verifiedTenantId, recipe.id],
   );
   if (!ingredients.rows.length) throw new Error('Active recipe has no ingredients.');
 
   const consumed: Array<{ ingredientProductId: string; quantity: number; unitCost: number }> = [];
   for (const [index, ingredient] of ingredients.rows.entries()) {
+    if (String(ingredient.recipe_unit).trim().toUpperCase() !== String(ingredient.stock_unit).trim().toUpperCase()) {
+      throw new Error(`Recipe unit mismatch for ingredient ${ingredient.name}; update the recipe before settlement.`);
+    }
     if (!ingredient.track_stock) continue;
     const required = Number(ingredient.qty) * menuQuantity / Number(recipe.yield_qty);
     let remaining = required;

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireSession, requireTenantAccess, requireTenantRoles, type AuthenticatedRequest } from './auth/middleware.ts';
 import { listRetailProducts } from './retailCatalogService.ts';
 import { withTenantTransaction } from './db.ts';
+import { TENANT_OPERATION_ROLES } from './auth/tenantRoles.ts';
 import { completeRetailCheckout, type RetailCheckoutInput } from './retailCheckoutService.ts';
 
 export const retailRouter = Router();
@@ -41,7 +42,7 @@ retailRouter.get('/warehouses', async (req, res) => {
   }
 });
 
-retailRouter.post('/checkout', requireTenantRoles('owner', 'manager', 'cashier'), async (req, res) => {
+retailRouter.post('/checkout', requireTenantRoles(...TENANT_OPERATION_ROLES.retailCheckout), async (req, res) => {
   const auth = (req as AuthenticatedRequest).auth;
   const tenant = (req as AuthenticatedRequest).tenantAccess;
   if (!auth || !tenant) {

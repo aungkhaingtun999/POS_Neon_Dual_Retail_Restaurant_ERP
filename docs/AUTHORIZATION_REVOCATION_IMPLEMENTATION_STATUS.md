@@ -1,6 +1,6 @@
 # Authorization Boundary — Implementation Status
 
-**Reviewed feature-branch HEAD:** `f67a50af9d869b0a1d3fc7384df0e1771e6c8973`  
+**Reviewed feature-branch HEAD:** `f0eb2e0ecd08b5749feaeaa9eecb7b5a16b2f41a`  
 **PR #1:** Open / Draft / not merged  
 **Database state:** No Neon connection, SQL, or migration executed during this review.
 
@@ -43,3 +43,19 @@ The callback does not currently acquire the Business advisory lock. Concurrent f
 - Coordinate all membership and subscription writers with the relevant advisory/row-lock protocol before claiming strict revocation consistency.
 - Run the opt-in integration suite only on a dedicated synthetic Neon test branch using the documented `TEST_DATABASE_URL` and `TEST_AUTH_DATABASE_URL` variables and synthetic fixtures. Never use production or customer data.
 - Do not execute migrations, SQL, or RPC without explicit approval. Do not deploy production. Keep PR #1 Draft/Open and Main read-only.
+
+## Logout coordination implementation checkpoint
+
+At feature-branch commit `f0eb2e0ecd08b5749feaeaa9eecb7b5a16b2f41a`:
+
+- Added `revokeSessionWithAuthorizationLock()`. It performs a non-authoritative lookup only to discover the immutable user ID, acquires the same Business transaction-scoped advisory lock as protected tenant operations, then re-reads and locks the exact live session in the Auth database before revoking it.
+- The Auth revocation commits while the Business advisory lock is still held. This prevents a later protected operation from passing its transaction-time session revalidation between the revocation commit and lock release.
+- Updated `POST /logout` to always attempt browser-cookie clearing but return HTTP 503 if coordinated server-side revocation cannot be confirmed. HTTP 204 now means the session was revoked or was already absent/revoked.
+- Added unit tests for lock/recheck/commit ordering, already-absent sessions, sessions revoked before the authoritative recheck, and failed revocation rollback.
+
+Limits remain:
+- This is source and unit-test coverage, not live two-pool Neon concurrency proof.
+- The OAuth callback still does not acquire the Business advisory lock.
+- Membership insert/revoke and subscription insert/update paths are not fully coordinated or represented by current admin routes.
+- Out-of-band privileged database writers can bypass app-level coordination.
+- Do not claim strict global revocation consistency until all writer paths and deterministic Neon concurrency cases are covered.

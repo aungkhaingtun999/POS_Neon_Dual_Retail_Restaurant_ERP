@@ -77,38 +77,6 @@ export async function withTenantTransaction<T>(
 }
 
 /**
- * Runs a request-scoped tenant query with both tenant GUC names used by
- * the current schema's RLS policies. This is defense-in-depth only:
- * the application DB role MUST have BYPASSRLS=false before production use.
- */
-export async function withAuthorizedTenantTransaction<T>(
-  tenantId: string,
-  appRole: 'tenant_member' | 'tenant_owner' | 'platform_admin',
-  work: (client: PoolClient) => Promise<T>,
-): Promise<T> {
-  if (!tenantId || tenantId.trim().length === 0) {
-    throw new Error('A verified tenant ID is required.');
-  }
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(
-      "SELECT set_config('app.current_tenant_id', $1, true), set_config('app.tenant_id', $1, true), set_config('app.role', $2, true)",
-      [tenantId, appRole],
-    );
-    const result = await work(client);
-    await client.query('COMMIT');
-    return result;
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-
-/**
  * Verify the connected credentials are the intended non-owner runtime roles.
  * This is run at production startup after the required migrations are applied.
  */

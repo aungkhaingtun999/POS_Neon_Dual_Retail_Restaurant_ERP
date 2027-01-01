@@ -345,3 +345,10 @@ Important limits:
   tests cover session logout, membership/role revocation, tenant suspension,
   subscription expiry, and all 13 business operations.
 - No Neon SQL or migrations were executed.
+
+
+The transaction boundary also rejects a user with more than one active tenant
+membership, matching the existing single-membership routing rule. A future
+membership-creation/revocation path must acquire the same per-user Business
+advisory lock before changing membership rows; otherwise a concurrent insert
+could race the active-membership count check.

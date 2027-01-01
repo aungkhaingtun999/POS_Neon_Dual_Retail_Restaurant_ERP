@@ -127,10 +127,13 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                  WHERE inherited_role.oid <> r.oid
                    AND pg_has_role(r.oid,inherited_role.oid,'MEMBER')
               ) AS has_role_memberships,
+              has_schema_privilege(current_user,'public','CREATE') AS can_create_in_public,
               EXISTS (
-                SELECT 1 FROM pg_tables t
-                 WHERE t.schemaname='public' AND t.tableowner=current_user
-              ) AS owns_public_table,
+                SELECT 1
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid=c.relnamespace
+                 WHERE n.nspname='public' AND c.relowner=r.oid
+              ) AS owns_public_relation,
               has_table_privilege(current_user,$1,'SELECT') AS has_required_select,
               EXISTS (
                 SELECT 1
@@ -200,7 +203,8 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
       || row.rolinherit
       || !row.rolcanlogin
       || row.has_role_memberships
-      || row.owns_public_table
+      || row.can_create_in_public
+      || row.owns_public_relation
       || !row.has_required_select;
     const isolationFailure = expectedRole === 'pos_neon_app'
       ? row?.has_any_auth_table_privilege || row?.has_auth_sequence_usage

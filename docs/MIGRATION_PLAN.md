@@ -150,3 +150,12 @@
 - Migration 011 is committed but NOT applied. No Neon SQL was executed. Before applying, inspect the target database catalog for an existing `public.stock_movements` table and reconcile any schema differences; `CREATE TABLE IF NOT EXISTS` does not retrofit constraints onto an existing table.
 - No historical movement backfill is included. This migration creates the ledger table only and does not change inventory balances or batches.
 - Retail checkout and Restaurant settlement still require exact-HEAD CI and synthetic Neon transaction tests, including duplicate idempotency-key rollback and concurrent FIFO deduction.
+
+
+### Retail / Restaurant FIFO lock ordering — 2027-01-02
+
+- Retail checkout now sorts the stock-processing product set by product ID and acquires all relevant product row locks before entering FIFO batch and inventory-balance deductions. The original cart order remains the basis for request totals and replay comparison.
+- Restaurant settlement now discovers all active recipe ingredient products for the order and acquires their product row locks in product-ID order before recipe FIFO consumption.
+- Both checkout paths therefore use a common product-first lock protocol for overlapping inventory products, reducing cross-flow deadlock risk before FIFO batch/balance locks are taken.
+- This is source-level lock-order hardening only. It is not proof of deadlock freedom: other inventory writers (purchase receiving, adjustments, refunds, transfers) must be audited for the same lock protocol, and concurrent synthetic two-transaction tests against Neon remain required.
+- No Neon SQL, migration, inventory write, or production deployment was performed.

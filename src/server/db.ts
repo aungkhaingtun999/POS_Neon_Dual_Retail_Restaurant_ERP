@@ -307,10 +307,12 @@ export async function withAuthorizedTenantTransaction<T>(
     }
 
     const result = await work(businessClient);
-    await authClient.query('COMMIT');
-    authTransactionOpen = false;
+    // Commit protected work while Auth rows are still share-locked. A concurrent
+    // session/user/membership revocation therefore cannot pass this commit point.
     await businessClient.query('COMMIT');
     businessTransactionOpen = false;
+    await authClient.query('COMMIT');
+    authTransactionOpen = false;
     return result;
   } catch (error) {
     if (authTransactionOpen && authClient) await authClient.query('ROLLBACK').catch(() => undefined);

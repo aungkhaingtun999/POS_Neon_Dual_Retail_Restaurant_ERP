@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRateLimitBucketKey } from './rateLimit.ts';
+import { createRateLimitBucketKey } from './rateLimitKey.ts';
 
 test('rate-limit identifiers are keyed, opaque and stable for one client bucket', () => {
   const a = createRateLimitBucketKey('google-start', '192.0.2.10', 'a-secret-key-with-at-least-32-characters');

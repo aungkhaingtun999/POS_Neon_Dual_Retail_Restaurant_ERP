@@ -37,25 +37,28 @@ export async function saveRestaurantRecipe(
   }
 
   return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'restaurantRecipeSave', async (client) => {
-    const menu = await client.query(
-      "SELECT id, item_type, is_active FROM public.products WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
-      [verifiedTenantId, input.menuProductId],
+    // Lock the complete parent + ingredient product set in one stable global
+    // order. Settlement locks all ingredient products in this same order before
+    // recipe/FIFO rows; input order must never determine product lock order.
+    const productIds = [...new Set([input.menuProductId, ...ingredients.map(item => item.ingredientProductId)])].sort();
+    const productsResult = await client.query(
+      'SELECT id, item_type, unit, is_active FROM public.products WHERE tenant_id = $1 AND id = ANY($2::text[]) ORDER BY id FOR UPDATE',
+      [verifiedTenantId, productIds],
     );
-    if (!menu.rows[0] || !menu.rows[0].is_active || !['menu', 'both'].includes(menu.rows[0].item_type)) {
+    const productsById = new Map(productsResult.rows.map(product => [product.id, product]));
+    const menu = productsById.get(input.menuProductId);
+    if (!menu || !menu.is_active || !['menu', 'both'].includes(menu.item_type)) {
       throw new Error('Recipe parent must be an active menu product.');
     }
 
     for (const ingredient of ingredients) {
-      const result = await client.query(
-        "SELECT id, item_type, unit, is_active FROM public.products WHERE tenant_id = $1 AND id = $2 FOR SHARE",
-        [verifiedTenantId, ingredient.ingredientProductId],
-      );
-      if (!result.rows[0] || !result.rows[0].is_active || !['ingredient', 'both'].includes(result.rows[0].item_type)) {
+      const product = productsById.get(ingredient.ingredientProductId);
+      if (!product || !product.is_active || !['ingredient', 'both'].includes(product.item_type)) {
         throw new Error('Recipe ingredient must be an active ingredient product in this tenant.');
       }
       // Recipe quantities are consumed directly from inventory; until an explicit
       // unit-conversion model exists, require the recipe and stock base units to match.
-      assertRecipeUnitMatchesStockUnit(ingredient.unit, result.rows[0].unit);
+      assertRecipeUnitMatchesStockUnit(ingredient.unit, product.unit);
     }
 
     const current = await client.query(

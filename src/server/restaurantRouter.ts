@@ -90,7 +90,7 @@ restaurantRouter.post('/orders', requireTenantRoles(...TENANT_OPERATION_ROLES.re
         note: item.note ?? null,
       })),
     });
-    res.status(201).json(order);
+    res.status(order.replayed ? 200 : 201).json(order);
   } catch (error) {
     res.status(responseStatus(error, 409)).json({ error: error instanceof Error ? error.message : 'Restaurant order failed.' });
   }

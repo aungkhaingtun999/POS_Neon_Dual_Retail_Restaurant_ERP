@@ -230,10 +230,14 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
 authRouter.post('/logout', async (req, res) => {
   const token = readCookie(req, SESSION_COOKIE_NAME);
   if (token) {
-    await getAuthPool().query(
-      'UPDATE public.auth_sessions SET revoked_at=now() WHERE session_token_hash=$1 AND revoked_at IS NULL',
-      [hashToken(token)],
-    ).catch(() => undefined);
+    try {
+      await getAuthPool().query(
+        'UPDATE public.auth_sessions SET revoked_at=now() WHERE session_token_hash=$1 AND revoked_at IS NULL',
+        [hashToken(token)],
+      );
+    } catch {
+      // Always clear the browser cookie even if the auth database is unavailable.
+    }
   }
   res.setHeader('Set-Cookie', clearSessionCookie());
   res.status(204).end();

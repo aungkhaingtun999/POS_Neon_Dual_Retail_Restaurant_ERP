@@ -616,3 +616,22 @@ membership in another tenant. During a retry it permits only the same tenant
 already recorded by this idempotency request. This prevents a successful
 provisioning from creating an owner account that the existing login flow would
 then block as ambiguous.
+
+## 21. Owner membership visibility under Auth RLS (2027-01-02)
+
+The target-owner resolver must detect an active membership on another tenant.
+The existing `tenant_memberships` Auth RLS policy exposes only the current
+user's own memberships, so an App Owner transaction could not safely infer
+the target user's membership state from that policy alone.
+
+Added source-only migration
+`016_platform_owner_membership_identity_check.sql`. It adds a SELECT policy
+for `pos_neon_auth` that permits cross-user membership visibility only when
+the transaction-local requester has an active
+`platform_owner_authorizations` row. The existing self-read policy remains.
+The application still must first run the transaction-time App Owner helper,
+which locks the exact live session, active user, and owner authorization row.
+The policy is defense in depth; the GUC is not cryptographic proof.
+
+Migration 016 is not applied. No role, policy, table, or data was changed in
+Neon.

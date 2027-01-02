@@ -421,3 +421,37 @@ connection. If Auth commit fails, the connection is destroyed and the request
 must be treated as an uncertain/partial saga outcome for durable-ledger
 reconciliation. The Business tenant may already exist, so automatic tenant
 recreation is prohibited.
+
+## 16. Durable provisioning ledger schema draft (2027-01-02)
+
+Added source-only migration `014_platform_owner_provisioning_ledger.sql` and
+static migration tests.
+
+The proposed ledger stores:
+- globally unique UUID idempotency key and canonical SHA-256 payload hash;
+- immutable-by-application App Owner requester identity;
+- explicit provisioning state;
+- tenant ID plus Business commit timestamp as paired evidence;
+- Auth membership commit timestamp and final completion timestamp;
+- a bounded machine-readable failure code and audit timestamps.
+
+Database checks reject membership evidence without Business commit evidence,
+completion without membership evidence, and impossible evidence for the
+requested/business-committed/membership-committed/completed states. A tenant
+foreign key prevents a ledger from claiming a nonexistent Business tenant.
+
+Forced RLS scopes records to the active App Owner requester. Only
+`pos_neon_auth` receives SELECT/INSERT/UPDATE; the business role and PUBLIC
+are explicitly denied, and no DELETE grant is provided. Application code must
+lock each existing request row `FOR UPDATE`, compare requester and payload
+hash, and derive every commit marker from actual database commit results.
+
+**Design boundary:** the schema does not itself enforce immutable payload
+hashes or monotonic transitions with a trigger. Those must be enforced by the
+transactional ledger repository and its row-locked state transition checks.
+Do not treat a client-supplied state or timestamp as evidence.
+
+**Not applied:** migration 014 remains a source artifact. No table, policy,
+grant, role, function, or row was created or changed in Neon. Static tests and
+the exact feature-branch CI are required before considering it ready for a
+synthetic database review.

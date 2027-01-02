@@ -1,0 +1,93 @@
+import type { PoolClient } from 'pg';
+import { getAuthPool } from '../db.ts';
+import type { AuthorizationPrincipal } from './authorizationPrincipal.ts';
+import { finishReadOnlyAuthorizationTransaction } from './authorizationTransaction.ts';
+
+export class PlatformOwnerAuthorizationError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: 401 | 403,
+  ) {
+    super(message);
+    this.name = 'PlatformOwnerAuthorizationError';
+  }
+}
+
+/**
+ * Revalidate the exact live session, active user, and App Owner ledger row.
+ *
+ * The Auth DB transaction holds FOR SHARE locks on all three records while
+ * work() runs. A concurrent session revocation, user suspension, or App Owner
+ * revocation therefore cannot commit until the protected callback finishes.
+ *
+ * The callback must commit its protected Business DB transaction before it
+ * returns. This helper never writes to either database.
+ */
+export async function runWithPlatformOwnerAuthorization<T>(
+  principal: AuthorizationPrincipal,
+  authClient: Pick<PoolClient, 'query' | 'release'>,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (!principal?.userId || !principal.googleSub || !principal.sessionTokenHash) {
+    throw new PlatformOwnerAuthorizationError('A verified App Owner session is required.', 401);
+  }
+
+  let transactionOpen = false;
+  try {
+    await authClient.query('BEGIN');
+    transactionOpen = true;
+
+    const session = await authClient.query(
+      `SELECT s.id AS session_id
+         FROM public.auth_sessions s
+         JOIN public.app_users u ON u.id=s.user_id
+        WHERE s.session_token_hash=$1
+          AND s.user_id=$2
+          AND u.google_sub=$3
+          AND s.revoked_at IS NULL
+          AND s.expires_at > now()
+          AND u.status='active'
+        FOR SHARE OF s,u`,
+      [principal.sessionTokenHash, principal.userId, principal.googleSub],
+    );
+    if (!session.rowCount) {
+      throw new PlatformOwnerAuthorizationError('Session is expired, revoked, or inactive.', 401);
+    }
+
+    const owner = await authClient.query(
+      `SELECT id
+         FROM public.platform_owner_authorizations
+        WHERE user_id=$1 AND status='active'
+        FOR SHARE`,
+      [principal.userId],
+    );
+    if (!owner.rowCount) {
+      throw new PlatformOwnerAuthorizationError('Active App Owner authorization is required.', 403);
+    }
+
+    const result = await work();
+    // The callback has already committed its protected Business transaction.
+    // Release Auth row locks without risking a false failure after that commit.
+    await finishReadOnlyAuthorizationTransaction(authClient);
+    transactionOpen = false;
+    return result;
+  } catch (error) {
+    if (transactionOpen) {
+      await authClient.query('ROLLBACK').catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+/** Production entry point: use the dedicated Auth DB identity, never DATABASE_URL. */
+export async function withActivePlatformOwnerAuthorization<T>(
+  principal: AuthorizationPrincipal,
+  work: () => Promise<T>,
+): Promise<T> {
+  const client = await getAuthPool().connect();
+  try {
+    return await runWithPlatformOwnerAuthorization(principal, client, work);
+  } finally {
+    client.release();
+  }
+}

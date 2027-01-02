@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { PoolClient } from 'pg';
+import type { AuthorizationPrincipal } from '../auth/authorizationPrincipal.ts';
+import {
+  provisionTenantWithOwnerMembership,
+  type AuthTransactionRunner,
+} from './provisioningOrchestrator.ts';
+
+const principal: AuthorizationPrincipal = {
+  userId: '11111111-1111-4111-8111-111111111111',
+  googleSub: 'synthetic-owner',
+  email: 'owner@example.invalid',
+  isPlatformOwner: true,
+  sessionTokenHash: 'synthetic-session',
+};
+const tenantId = 'synthetic-tenant-001';
+const ownerId = '22222222-2222-4222-8222-222222222222';
+const request = {
+  idempotencyKey: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  businessName: 'Synthetic Shop',
+  businessType: 'retail',
+  tier: 'basic',
+  cycle: 'monthly',
+  unitPriceMinor: 25000,
+  currency: 'MMK',
+  region: 'MM-YGN',
+};
+
+function fakeEnvironment(options: { existingTenantId?: string | null; membershipExists?: boolean } = {}) {
+  let ledger = {
+    id: 'synthetic-ledger-id',
+    idempotency_key: request.idempotencyKey,
+    payload_hash: '',
+    requested_by: principal.userId,
+    state: options.existingTenantId ? 'business_committed' : 'requested',
+    tenant_id: options.existingTenantId ?? null,
+    business_committed_at: options.existingTenantId ? new Date() : null,
+    membership_committed_at: null as Date | null,
+    completed_at: null as Date | null,
+    last_error_code: null as string | null,
+  };
+  const calls: string[] = [];
+  let membershipExists = options.membershipExists ?? false;
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      calls.push(sql);
+      if (sql.includes('set_config')) return { rowCount: 1, rows: [{ set_config: principal.userId }] };
+      if (sql.includes('INSERT INTO public.platform_owner_provisioning_requests')) {
+        ledger.payload_hash = String(values?.[1] ?? '');
+        return { rowCount: 1, rows: [{ ...ledger }] };
+      }
+      if (sql.includes('FROM public.platform_owner_provisioning_requests')) {
+        return { rowCount: 1, rows: [{ ...ledger }] };
+      }
+      if (sql.includes('UPDATE public.platform_owner_provisioning_requests')) {
+        if (sql.includes('tenant_id=$3')) {
+          ledger = { ...ledger, tenant_id: String(values?.[2]), business_committed_at: new Date(), state: 'business_committed', last_error_code: null };
+        } else if (sql.includes('membership_committed_at=now()')) {
+          ledger = { ...ledger, membership_committed_at: new Date(), state: 'membership_committed', last_error_code: null };
+        } else if (sql.includes('completed_at=now()')) {
+          ledger = { ...ledger, completed_at: new Date(), state: 'completed', last_error_code: null };
+        }
+        return { rowCount: 1, rows: [{ ...ledger }] };
+      }
+      if (sql.includes('INSERT INTO public.tenant_memberships')) {
+        if (membershipExists) return { rowCount: 0, rows: [] };
+        membershipExists = true;
+        return { rowCount: 1, rows: [{ id: 'synthetic-membership-id' }] };
+      }
+      if (sql.includes('FROM public.tenant_memberships')) {
+        return membershipExists
+          ? { rowCount: 1, rows: [{ id: 'synthetic-membership-id' }] }
+          : { rowCount: 0, rows: [] };
+      }
+      throw new Error(`Unexpected SQL in fake environment: ${sql}`);
+    },
+  };
+  let transactionCount = 0;
+  const runAuthTransaction: AuthTransactionRunner = async (_principal, work) => {
+    transactionCount += 1;
+    return work(client as unknown as Pick<PoolClient, 'query'>);
+  };
+  return { runAuthTransaction, calls, get transactionCount() { return transactionCount; }, get ledger() { return ledger; } };
+}
+
+test('runs provisioning as separately authorized phases and atomically records membership evidence', async () => {
+  const fake = fakeEnvironment();
+  let businessCalls = 0;
+  const result = await provisionTenantWithOwnerMembership(
+    principal,
+    request,
+    async (canonical, existingTenantId) => {
+      businessCalls += 1;
+      assert.equal(canonical.idempotencyKey, request.idempotencyKey);
+      assert.equal(existingTenantId, null);
+      return { tenantId, tenantOwnerUserId: ownerId };
+    },
+    fake.runAuthTransaction,
+  );
+  assert.equal(businessCalls, 1);
+  assert.equal(fake.transactionCount, 4);
+  assert.equal(result.tenantId, tenantId);
+  assert.equal(result.tenantOwnerUserId, ownerId);
+  assert.equal(result.membershipId, 'synthetic-membership-id');
+  assert.equal(result.created, true);
+  assert.equal(result.ledger.state, 'completed');
+  assert.ok(fake.ledger.business_committed_at);
+  assert.ok(fake.ledger.membership_committed_at);
+  assert.ok(fake.ledger.completed_at);
+  const membershipInsert = fake.calls.findIndex(sql => sql.includes('INSERT INTO public.tenant_memberships'));
+  const membershipMarker = fake.calls.findIndex(sql => sql.includes('membership_committed_at=now()'));
+  assert.ok(membershipInsert >= 0 && membershipMarker > membershipInsert);
+});
+
+test('does not start membership phase if Business ensure fails', async () => {
+  const fake = fakeEnvironment();
+  await assert.rejects(
+    provisionTenantWithOwnerMembership(
+      principal,
+      request,
+      async () => { throw new Error('synthetic business failure'); },
+      fake.runAuthTransaction,
+    ),
+    /synthetic business failure/,
+  );
+  assert.equal(fake.transactionCount, 1);
+  assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), false);
+  assert.equal(fake.ledger.state, 'requested');
+});
+
+test('retries an existing Business tenant without creating a second tenant', async () => {
+  const fake = fakeEnvironment({ existingTenantId: tenantId, membershipExists: true });
+  let receivedExistingTenantId: string | null = null;
+  const result = await provisionTenantWithOwnerMembership(
+    principal,
+    request,
+    async (_canonical, existingTenantId) => {
+      receivedExistingTenantId = existingTenantId;
+      return { tenantId, tenantOwnerUserId: ownerId };
+    },
+    fake.runAuthTransaction,
+  );
+  assert.equal(receivedExistingTenantId, tenantId);
+  assert.equal(result.created, false);
+  assert.equal(result.ledger.state, 'completed');
+  assert.equal(fake.transactionCount, 4);
+});

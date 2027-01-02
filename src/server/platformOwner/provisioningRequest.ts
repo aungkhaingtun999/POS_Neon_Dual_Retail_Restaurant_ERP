@@ -62,7 +62,7 @@ export function canonicalizeProvisioningRequest(input: unknown): CanonicalProvis
   }
 
   const businessName = requireString(value.businessName, 'businessName').trim().normalize('NFC');
-  if (businessName.length < 2 || businessName.length > 160) {
+  if ([...businessName].length < 2 || [...businessName].length > 160) {
     throw new ProvisioningInputError('businessName', 'Business name must contain 2–160 characters.');
   }
 

@@ -662,3 +662,9 @@ application assumption.
 Migration 017 is not applied. If the preflight finds existing duplicate
 active memberships, they must be reconciled manually before considering the
 migration.
+
+The production startup verifier for the dedicated provisioning connection also
+rejects any sequence privileges and any executable SECURITY DEFINER function,
+in addition to checking table privileges, role memberships, schema CREATE,
+and object ownership. This keeps the provisioner limited to its two intended
+tables and prevents a function-based privilege escalation path.

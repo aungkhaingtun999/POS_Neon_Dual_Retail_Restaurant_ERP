@@ -27,6 +27,7 @@ export async function runWithPlatformOwnerAuthorization<T>(
   authClient: Pick<PoolClient, 'query' | 'release'>,
   work: (authClient: Pick<PoolClient, 'query' | 'release'>) => Promise<T>,
   onClientDestroyed?: () => void,
+  commitAuthTransaction = false,
 ): Promise<T> {
   if (!principal?.userId || !principal.googleSub || !principal.sessionTokenHash) {
     throw new PlatformOwnerAuthorizationError('A verified App Owner session is required.', 401);
@@ -67,10 +68,23 @@ export async function runWithPlatformOwnerAuthorization<T>(
 
     const result = await work(authClient);
     // The callback has already committed its protected Business transaction.
-    // Release Auth row locks without risking a false failure after that commit.
-    const clientDestroyed = await finishReadOnlyAuthorizationTransaction(authClient);
-    transactionOpen = false;
-    if (clientDestroyed) onClientDestroyed?.();
+    // Read-only authorization callers roll back; the narrowly scoped owner
+    // membership writer explicitly commits its Auth-side membership insert.
+    if (commitAuthTransaction) {
+      try {
+        await authClient.query('COMMIT');
+        transactionOpen = false;
+      } catch (error) {
+        authClient.release(true);
+        transactionOpen = false;
+        onClientDestroyed?.();
+        throw error;
+      }
+    } else {
+      const clientDestroyed = await finishReadOnlyAuthorizationTransaction(authClient);
+      transactionOpen = false;
+      if (clientDestroyed) onClientDestroyed?.();
+    }
     return result;
   } catch (error) {
     if (transactionOpen) {

@@ -143,7 +143,8 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                    AND c.relname IN (
                      'app_users','tenant_memberships','auth_sessions',
                      'auth_audit_events','platform_owner_authorizations',
-                     'auth_oauth_transactions','auth_rate_limits'
+                     'auth_oauth_transactions','auth_rate_limits',
+                     'platform_owner_provisioning_requests'
                    )
                    AND (
                      has_table_privilege(current_user,c.oid,'SELECT')
@@ -163,7 +164,8 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                    AND c.relname NOT IN (
                      'app_users','tenant_memberships','auth_sessions',
                      'auth_audit_events','platform_owner_authorizations',
-                     'auth_oauth_transactions','auth_rate_limits'
+                     'auth_oauth_transactions','auth_rate_limits',
+                     'platform_owner_provisioning_requests'
                    )
                    AND (
                      has_table_privilege(current_user,c.oid,'SELECT')

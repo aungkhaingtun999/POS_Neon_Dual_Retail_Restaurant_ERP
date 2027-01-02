@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 type DbStatus = { ok:boolean; connected?:boolean; provider?:string; database?:string; postgresVersion?:string; missingTables?:string[]; error?:string };
 type User = { id:string; email:string };
@@ -152,7 +152,7 @@ export default function App() {
   useEffect(()=>{void checkDatabase();void checkSession();},[checkDatabase,checkSession]);
   useEffect(()=>{if(user && !isPlatformOwner) void loadWorkspace();},[user,isPlatformOwner,panel,loadWorkspace]);
 
-  async function submitProvisioning(event:React.FormEvent<HTMLFormElement>) {
+  async function submitProvisioning(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if(!isPlatformOwner) { setProvisioningMessage('Active App Owner authorization is required.'); return; }
     setProvisioningBusy(true); setProvisioningMessage('');

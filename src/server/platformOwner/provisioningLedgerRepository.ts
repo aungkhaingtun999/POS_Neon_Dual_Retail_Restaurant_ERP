@@ -151,6 +151,9 @@ export async function recordBusinessCommit(
     throw new ProvisioningLedgerInvariantError('A canonical committed tenant ID is required.');
   }
   const current = await lockRequest(client, idempotencyKey, principal.userId);
+  if (current.state === 'terminal_failure') {
+    throw new ProvisioningLedgerInvariantError('Terminal provisioning records cannot be resumed.');
+  }
   if (current.membershipCommittedAt || current.completedAt) {
     if (current.tenantId !== tenantId) throw new ProvisioningLedgerConflictError();
     return current;

@@ -76,7 +76,7 @@ test('commits Business tenant before inserting approved active owner membership'
   const insert = fake.calls.find((call) => call.sql.includes('INSERT INTO public.tenant_memberships'));
   assert.deepEqual(insert?.values, [tenantId, targetOwnerId, principal.userId]);
   assert.match(insert?.sql ?? '', /'owner','active'/);
-  assert.equal(fake.calls.at(-1)?.sql, 'ROLLBACK');
+  assert.equal(fake.calls.at(-1)?.sql, 'COMMIT');
 });
 
 test('does not write membership when the Business commit callback fails', async () => {

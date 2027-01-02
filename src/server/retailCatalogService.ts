@@ -1,4 +1,5 @@
-import { withTenantTransaction } from './db.ts';
+import { withAuthorizedTenantTransaction } from './db.ts';
+import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 
 export interface RetailProductSummary {
   id: string;
@@ -15,6 +16,7 @@ export interface RetailProductSummary {
 }
 
 export async function listRetailProducts(
+  principal: AuthorizationPrincipal,
   verifiedTenantId: string,
   options: { search?: string; activeOnly?: boolean; limit?: number } = {},
 ): Promise<RetailProductSummary[]> {
@@ -22,7 +24,7 @@ export async function listRetailProducts(
   const limit = Math.max(1, Math.min(200, Math.trunc(options.limit ?? 100)));
   const search = options.search?.trim() ?? '';
 
-  return withTenantTransaction(verifiedTenantId, async (client) => {
+  return withAuthorizedTenantTransaction(principal, verifiedTenantId, 'retailCatalogRead', async (client) => {
     const result = await client.query(
       `SELECT id, sku, barcode, name, item_type, unit, sale_price::text, cost_price::text,
               track_stock, is_active, category_id

@@ -161,3 +161,17 @@ server-side, and the database write boundary must be independently constrained.
 
 This catalog evidence reinforces the decision gate in section 3. It does not
 authorize changing policies, granting roles, or applying migrations.
+
+
+## 10. App Owner authorization lock — implementation batch (2027-01-02)
+
+Added a transaction-scoped server helper:
+
+- `src/server/auth/platformOwnerAuthorization.ts`
+- `src/server/auth/platformOwnerAuthorization.test.ts`
+
+The helper revalidates the exact session hash, immutable user ID, Google subject, active user state, and active `platform_owner_authorizations` row through the dedicated Auth DB pool. It holds `FOR SHARE` row locks on the session, user, and App Owner authorization records while the protected callback executes. This prevents a concurrent revocation or suspension update from committing during the protected Business DB transaction, provided the callback commits that Business transaction before returning.
+
+The helper does not trust `principal.isPlatformOwner` as proof and performs no database writes itself. It is intentionally not yet wired to a provisioning API: the database provisioning privilege boundary, durable cross-database request ledger, and route/service recovery protocol remain release blockers. Unit tests use synthetic identities and a mock Auth client only.
+
+CI must be confirmed against the exact latest feature-branch SHA before treating this batch as verified. No Neon migration, SQL write, role/function creation, tenant creation, merge, or deployment was performed.

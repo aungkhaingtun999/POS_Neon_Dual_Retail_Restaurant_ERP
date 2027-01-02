@@ -40,9 +40,23 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM pos_neon_pro
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM pos_neon_provisioner;
 GRANT SELECT,INSERT ON TABLE public.tenants,public.subscriptions TO pos_neon_provisioner;
 
--- Email identity is case-insensitive. Prevent parallel provisioning requests
--- from creating two tenants for the same verified owner email with casing
--- differences; preflight lookup alone is not a concurrency guarantee.
+-- Email identity is case-insensitive. Refuse to install the unique index
+-- until any legacy case-variant duplicates have been manually reconciled.
+DO $email_preflight$
+BEGIN
+  IF EXISTS (
+    SELECT lower(owner_email)
+      FROM public.tenants
+     WHERE owner_email IS NOT NULL
+     GROUP BY lower(owner_email)
+    HAVING count(*) > 1
+  ) THEN
+    RAISE EXCEPTION
+      'Migration 015 blocked: duplicate tenant owner emails require manual reconciliation';
+  END IF;
+END $email_preflight$;
+
+-- Prevent parallel provisioning requests from creating duplicate owner emails.
 CREATE UNIQUE INDEX IF NOT EXISTS tenants_owner_email_lower_uniq
   ON public.tenants (lower(owner_email));
 

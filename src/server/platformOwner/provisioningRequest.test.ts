@@ -41,6 +41,12 @@ test('normalizes idempotency UUID casing and Unicode normalization', () => {
   assert.equal(request.businessName, 'Café Shop');
 });
 
+test('counts Unicode code points consistently with PostgreSQL char_length', () => {
+  const emojiName = Array.from({ length: 100 }, () => '😀').join('');
+  const request = canonicalizeProvisioningRequest({ ...valid, businessName: emojiName });
+  assert.equal([...request.businessName].length, 100);
+});
+
 test('rejects invalid request shape, key, name, business type, tier and cycle', () => {
   for (const input of [
     null,

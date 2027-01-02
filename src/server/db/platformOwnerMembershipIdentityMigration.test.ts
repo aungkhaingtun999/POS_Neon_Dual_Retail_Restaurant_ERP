@@ -14,5 +14,5 @@ test('keeps ordinary membership reads self-scoped and grants owner-only cross-us
   assert.match(migration, /app\.current_user_id/);
   assert.match(migration, /ENABLE ROW LEVEL SECURITY/);
   assert.match(migration, /FORCE ROW LEVEL SECURITY/);
-  assert.match(migration, /lock the exact active session, active user, and owner authorization row FOR/);
+  assert.match(migration, /exact active session, user and owner ledger row FOR/);
 });

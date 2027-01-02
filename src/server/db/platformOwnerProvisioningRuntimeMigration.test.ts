@@ -20,6 +20,12 @@ test('provisioner receives only tenant and subscription select/insert grants', (
   assert.doesNotMatch(migration, /GRANT[^;]*DELETE[^;]*pos_neon_provisioner/is);
 });
 
+test('blocks legacy case-variant duplicate owner emails before creating the unique index', () => {
+  assert.match(migration, /duplicate tenant owner emails require manual reconciliation/);
+  assert.match(migration, /GROUP BY lower\(owner_email\)/);
+  assert.match(migration, /HAVING count\(\*\) > 1/);
+});
+
 test('enforces case-insensitive owner email uniqueness for concurrent requests', () => {
   assert.match(migration, /CREATE UNIQUE INDEX IF NOT EXISTS tenants_owner_email_lower_uniq/);
   assert.match(migration, /lower\(owner_email\)/);

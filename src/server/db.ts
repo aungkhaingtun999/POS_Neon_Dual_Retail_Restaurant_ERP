@@ -243,6 +243,8 @@ export async function withAuthorizedTenantTransaction<T>(
     authClient = await getAuthPool().connect();
     await authClient.query('BEGIN');
     authTransactionOpen = true;
+    // Auth RLS limits membership reads to this already verified principal.
+    await authClient.query("SELECT set_config('app.current_user_id', $1, true)", [principal.userId]);
     const authorization = await authClient.query(
       `SELECT s.id AS session_id, u.id AS user_id, m.tenant_id, m.role
          FROM public.auth_sessions s

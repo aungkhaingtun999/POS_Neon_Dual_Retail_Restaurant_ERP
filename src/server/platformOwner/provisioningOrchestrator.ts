@@ -13,6 +13,7 @@ import {
   recordBusinessCommit,
   recordMembershipCommit,
   recordProvisioningCompleted,
+  recordProvisioningFailure,
   type ProvisioningLedgerSnapshot,
 } from './provisioningLedgerRepository.ts';
 
@@ -51,6 +52,44 @@ async function setOwnerRlsContext(
     "SELECT set_config('app.current_user_id', $1, true)",
     [principal.userId],
   );
+}
+
+function safeFailureCode(error: unknown, phase: 'business' | 'business_evidence' | 'membership' | 'completion'): {
+  state: 'retryable_failure' | 'reconciliation_required';
+  code: string;
+} {
+  const message = error instanceof Error ? error.message : '';
+  if (/identity changed|conflicting tenant membership|inconsistent tenant-owner evidence/i.test(message)) {
+    return { state: 'reconciliation_required', code: 'identity_or_membership_conflict' };
+  }
+  return {
+    state: 'retryable_failure',
+    code: phase === 'business' ? 'business_provisioning_failed'
+      : phase === 'business_evidence' ? 'business_evidence_write_failed'
+      : phase === 'membership' ? 'membership_provisioning_failed'
+      : 'completion_record_failed',
+  };
+}
+
+async function annotateProvisioningFailure(
+  principal: AuthorizationPrincipal,
+  idempotencyKey: string,
+  error: unknown,
+  phase: 'business' | 'business_evidence' | 'membership' | 'completion',
+  runAuthTransaction: AuthTransactionRunner,
+): Promise<void> {
+  const failure = safeFailureCode(error, phase);
+  try {
+    await runAuthTransaction(principal, async (client) => {
+      await setOwnerRlsContext(client, principal);
+      await recordProvisioningFailure(
+        client, principal, idempotencyKey, failure.state, failure.code,
+      );
+    });
+  } catch {
+    // Authorization may have been revoked or the annotation transaction may
+    // be unavailable. Never mask the original phase error or write raw details.
+  }
 }
 
 async function insertOrReplayOwnerMembership(
@@ -120,27 +159,41 @@ export async function provisionTenantWithOwnerMembership(
 
   // Phase 2: ensure or recover the Business tenant. The callback MUST be
   // idempotent by request.idempotencyKey, including uncertain commit retries.
-  const business = await ensureBusinessTenant(request, approvedOwner, initial.tenantId);
-  if (!business.tenantId || business.tenantId.trim() !== business.tenantId
-    || (initial.tenantId !== null && initial.tenantId !== business.tenantId)
-    || business.tenantOwnerUserId !== approvedOwner.userId) {
-    throw new Error('Business tenant recovery returned inconsistent tenant-owner evidence.');
+  let business: EnsuredBusinessTenant;
+  try {
+    business = await ensureBusinessTenant(request, approvedOwner, initial.tenantId);
+    if (!business.tenantId || business.tenantId.trim() !== business.tenantId
+      || (initial.tenantId !== null && initial.tenantId !== business.tenantId)
+      || business.tenantOwnerUserId !== approvedOwner.userId) {
+      throw new Error('Business tenant recovery returned inconsistent tenant-owner evidence.');
+    }
+  } catch (error) {
+    await annotateProvisioningFailure(principal, request.idempotencyKey, error, 'business', runAuthTransaction);
+    throw error;
   }
 
   // Phase 3: persist Business commit evidence independently. If this commit
   // is uncertain, a retry re-runs the idempotent Business ensure callback.
-  const businessLedger = await runAuthTransaction(
-    principal,
-    async (client) => {
-      await setOwnerRlsContext(client, principal);
-      return recordBusinessCommit(client, principal, request.idempotencyKey, business.tenantId);
-    },
-  );
+  let businessLedger: ProvisioningLedgerSnapshot;
+  try {
+    businessLedger = await runAuthTransaction(
+      principal,
+      async (client) => {
+        await setOwnerRlsContext(client, principal);
+        return recordBusinessCommit(client, principal, request.idempotencyKey, business.tenantId);
+      },
+    );
+  } catch (error) {
+    await annotateProvisioningFailure(principal, request.idempotencyKey, error, 'business_evidence', runAuthTransaction);
+    throw error;
+  }
 
   // Phase 4: membership and its ledger marker share one Auth transaction.
-  const membership = await runAuthTransaction(
-    principal,
-    async (client) => {
+  let membership: { membershipId: string; created: boolean };
+  try {
+    membership = await runAuthTransaction(
+      principal,
+      async (client) => {
       await setOwnerRlsContext(client, principal);
       const currentOwner = await resolveApprovedTenantOwner(
         client,
@@ -157,18 +210,28 @@ export async function provisionTenantWithOwnerMembership(
         currentOwner.userId,
       );
       await recordMembershipCommit(client, principal, request.idempotencyKey, business.tenantId);
-      return result;
-    },
-  );
+        return result;
+      },
+    );
+  } catch (error) {
+    await annotateProvisioningFailure(principal, request.idempotencyKey, error, 'membership', runAuthTransaction);
+    throw error;
+  }
 
   // Phase 5: completion is an idempotent, separately authorized ledger update.
-  const completed = await runAuthTransaction(
-    principal,
-    async (client) => {
-      await setOwnerRlsContext(client, principal);
-      return recordProvisioningCompleted(client, principal, request.idempotencyKey);
-    },
-  );
+  let completed: ProvisioningLedgerSnapshot;
+  try {
+    completed = await runAuthTransaction(
+      principal,
+      async (client) => {
+        await setOwnerRlsContext(client, principal);
+        return recordProvisioningCompleted(client, principal, request.idempotencyKey);
+      },
+    );
+  } catch (error) {
+    await annotateProvisioningFailure(principal, request.idempotencyKey, error, 'completion', runAuthTransaction);
+    throw error;
+  }
 
   return {
     tenantId: business.tenantId,

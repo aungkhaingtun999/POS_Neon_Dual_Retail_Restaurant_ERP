@@ -164,16 +164,24 @@ export async function ensureBusinessTenant(
   const { getProvisioningPool } = await import('../db.ts');
   const client = await getProvisioningPool().connect();
   let transactionOpen = false;
+  let destroyClient = false;
+  let commitAttempted = false;
   try {
     await client.query('BEGIN');
     transactionOpen = true;
     const result = await ensureBusinessTenantWithClient(client, request, owner);
+    commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
     return result;
   } catch (error) {
+    if (commitAttempted) destroyClient = true;
     if (transactionOpen) {
-      await client.query('ROLLBACK').catch(() => undefined);
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        destroyClient = true;
+      }
       transactionOpen = false;
     }
     if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
@@ -183,6 +191,6 @@ export async function ensureBusinessTenant(
     }
     throw error;
   } finally {
-    client.release();
+    client.release(destroyClient);
   }
 }

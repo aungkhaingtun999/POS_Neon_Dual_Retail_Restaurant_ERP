@@ -32,9 +32,9 @@ test('auth membership and audit tables enforce verified-user RLS context', () =>
 });
 
 test('auth application queries set verified-user context before membership access', () => {
-  const db = readFileSync(new URL('./db.ts', import.meta.url), 'utf8');
-  const middleware = readFileSync(new URL('./auth/middleware.ts', import.meta.url), 'utf8');
-  const router = readFileSync(new URL('./auth/router.ts', import.meta.url), 'utf8');
+  const db = readFileSync(new URL('../db.ts', import.meta.url), 'utf8');
+  const middleware = readFileSync(new URL('../auth/middleware.ts', import.meta.url), 'utf8');
+  const router = readFileSync(new URL('../auth/router.ts', import.meta.url), 'utf8');
   assert.match(db, /set_config\('app\.current_user_id', \$1, true\).*?const authorization = await authClient\.query/s);
   assert.match(middleware, /set_config\('app\.current_user_id', \$1, true\).*?FROM public\.tenant_memberships/s);
   assert.match(router, /set_config\('app\.current_user_id', \$1, true\).*?FROM public\.tenant_memberships/s);

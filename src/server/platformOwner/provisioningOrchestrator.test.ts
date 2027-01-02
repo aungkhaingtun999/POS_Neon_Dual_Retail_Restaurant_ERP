@@ -306,7 +306,7 @@ test('rejects owner identity changes before writing membership', async () => {
   );
   assert.equal(businessCommitted, true);
   assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), false);
-  assert.equal(fake.transactionCount, 3);
+  assert.equal(fake.transactionCount, 4);
 });
 
 

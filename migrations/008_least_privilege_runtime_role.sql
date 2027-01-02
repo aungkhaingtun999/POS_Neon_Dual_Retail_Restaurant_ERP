@@ -1,23 +1,39 @@
--- Provision a least-privilege Express runtime role.
--- Run only after reviewing this script. Set the role password separately
--- in Neon Console / secret manager; never commit or paste it into chat.
+-- Least-privilege Express business runtime role.
+-- Neon-managed roles must be provisioned out-of-band (Neon Console/API) because
+-- a database owner cannot change SUPERUSER/BYPASSRLS attributes with ALTER ROLE.
+-- Create pos_neon_app as a restricted read_write role on pos_firebase_backup/public,
+-- set its password out-of-band, then run this migration as the database owner.
 BEGIN;
 
-DO $$
+DO $role$
+DECLARE role_info record;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pos_neon_app') THEN
-    CREATE ROLE pos_neon_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+  SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolcanlogin
+    INTO role_info
+    FROM pg_roles
+   WHERE rolname = 'pos_neon_app';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'pos_neon_app must be provisioned as a restricted Neon role before migration 008';
   END IF;
-END
-$$;
+  IF role_info.rolsuper OR role_info.rolbypassrls OR role_info.rolcreaterole
+     OR role_info.rolcreatedb OR role_info.rolreplication OR NOT role_info.rolcanlogin THEN
+    RAISE EXCEPTION 'pos_neon_app has unsafe role attributes; refuse runtime privilege provisioning';
+  END IF;
+END $role$;
 
-ALTER ROLE pos_neon_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+-- NOINHERIT is a role attribute the database owner can safely enforce.
+ALTER ROLE pos_neon_app NOINHERIT;
+-- Remove Neon role API's broad default grants; this migration explicitly grants
+-- only the tables/sequences that already exist and are approved for business use.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM pos_neon_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM pos_neon_app;
+
 GRANT CONNECT ON DATABASE pos_firebase_backup TO pos_neon_app;
 GRANT USAGE ON SCHEMA public TO pos_neon_app;
 
--- Business runtime must never access server-managed authentication tables.
--- Keep this exclusion here as well as in migration 010 so reapplying 008
--- cannot silently restore auth-table privileges to pos_neon_app.
+-- Business runtime must never access server-managed authentication tables or
+-- the append-only stock movement ledger through this broad table loop.
+-- Keep these exclusions so reapplying 008 cannot restore their DML privileges.
 DO $grant$
 DECLARE item record;
 BEGIN
@@ -54,25 +70,17 @@ BEGIN
   END LOOP;
 END $grant$;
 
--- The catalog inspection confirms gl_accounts is a global chart-of-accounts
--- reference table (no tenant_id; account_code is its primary key). Runtime
--- services may read it, but must not mutate the shared chart.
+-- gl_accounts is a global chart-of-accounts reference table, not tenant data.
 REVOKE INSERT, UPDATE, DELETE ON TABLE public.gl_accounts FROM pos_neon_app;
 GRANT SELECT ON TABLE public.gl_accounts TO pos_neon_app;
 
--- Do not grant CREATE on schema, membership in owner roles, or BYPASSRLS.
 COMMIT;
 
--- REQUIRED OUT-OF-BAND STEPS (Neon Console, not this migration):
--- 1. Set a unique high-entropy password for pos_neon_app.
--- 2. Build the runtime DATABASE_URL using pos_neon_app credentials.
--- 3. Verify with the new connection:
---    SELECT current_user, r.rolsuper, r.rolbypassrls, r.rolcreaterole
---    FROM pg_roles r WHERE r.rolname=current_user;
---    Expected: pos_neon_app, false, false, false.
--- 4. Verify a tenant-scoped query with no app.current_tenant_id returns zero rows.
--- 5. Verify cross-tenant read/write attempts fail or return zero rows.
--- 6. Only then use this role in Express.
---
--- Note: gl_accounts has no tenant_id column and appears to be a global chart
--- of accounts. Its RLS-off state is recorded for explicit product/schema review.
+-- REQUIRED OUT-OF-BAND STEPS (Neon Console/API, not this migration):
+-- 1. Create pos_neon_app with restricted read_write access to pos_firebase_backup/public.
+-- 2. Set a unique high-entropy password and configure DATABASE_URL in the server secret manager.
+-- 3. Verify current_user=pos_neon_app; rolsuper, rolbypassrls, rolcreaterole,
+--    rolcreatedb, rolreplication and rolinherit are false; rolcanlogin is true.
+-- 4. Verify no public schema CREATE privilege, no table ownership and no role membership.
+-- 5. Verify a tenant-scoped query with no app.current_tenant_id returns zero rows.
+-- 6. Verify cross-tenant reads/writes fail before using this role in Express.

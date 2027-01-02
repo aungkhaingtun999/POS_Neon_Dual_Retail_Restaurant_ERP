@@ -12,8 +12,9 @@ Verify that the Express business pool and authentication pool use separate, non-
 Do not run either check until migrations 006, 007, 008 and 010 have been reviewed and explicitly approved for the target database. Migration 009 is additive to the sales schema and is not required for role separation itself, but it is required for the new warehouse identity workflow. No migration is applied by this document.
 
 Before testing:
-- Provision unique passwords for `pos_neon_app` and `pos_neon_auth` out-of-band in Neon.
-- Configure `DATABASE_URL` for `pos_neon_app` and `AUTH_DATABASE_URL` for `pos_neon_auth` only in the server secret manager.
+- Create `pos_neon_app` and `pos_neon_auth` through Neon Console / Neon role API as restricted `read_write` roles scoped to `pos_firebase_backup` and `public`; do not use the admin role option.
+- Set unique passwords out-of-band and configure `DATABASE_URL` for `pos_neon_app` and `AUTH_DATABASE_URL` for `pos_neon_auth` only in the server secret manager.
+- Migrations 008 and 010 validate the Neon-managed role flags, set `NOINHERIT`, and revoke the role API's broad current/default grants before applying explicit least-privilege grants. They deliberately do not attempt to create roles or change SUPERUSER/BYPASSRLS attributes through SQL.
 - Never use `pos_backup_owner` for Express.
 - Use a non-production/staging database and synthetic tenant records only.
 - Keep the credentials separate; do not paste them into chat, source code, CI logs, or this repository.
@@ -42,6 +43,7 @@ Expected results:
 - `pos_neon_app` has no privilege on auth tables or the auth audit sequence.
 - `pos_neon_auth` has no privilege on business tables or business sequences.
 - Every tenant-owned table reports both RLS enabled and FORCE RLS.
+- `tenant_memberships` SELECT is scoped by `app.current_user_id`; `auth_audit_events` INSERT is scoped to the same verified-user context. Auth code must set this transaction-local GUC only after validating the session/user.
 - The required privilege check returns true for the role under test.
 
 Review any unexpected output before proceeding. A false result is a stop condition, not a warning to ignore.

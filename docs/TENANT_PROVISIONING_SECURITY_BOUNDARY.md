@@ -175,3 +175,63 @@ The helper revalidates the exact session hash, immutable user ID, Google subject
 The helper does not trust `principal.isPlatformOwner` as proof and performs no database writes itself. It is intentionally not yet wired to a provisioning API: the database provisioning privilege boundary, durable cross-database request ledger, and route/service recovery protocol remain release blockers. Unit tests use synthetic identities and a mock Auth client only.
 
 CI must be confirmed against the exact latest feature-branch SHA before treating this batch as verified. No Neon migration, SQL write, role/function creation, tenant creation, merge, or deployment was performed.
+
+
+## 11. Follow-up implementation-boundary audit (2027-01-02)
+
+A second source audit was performed against feature-branch head
+`d06608a855d3fd7c86d105f85fad0854f0933f4c`. It inspected the tracked migration
+files, auth middleware, App Owner authorization helper, database runtime role
+verification, and server route registration. No database connection or SQL
+write was performed.
+
+### Confirmed additional blockers
+
+1. **The base tenant/subscription DDL is not present in the tracked migration
+   directory.** The tracked migrations begin at
+   `005_core_retail_restaurant_schema.sql`, which references pre-existing
+   `tenants` and `subscriptions` tables but does not define them. The exact
+   column types, enum definitions, defaults, constraints, indexes, triggers,
+   and RLS policies therefore cannot be reconstructed safely from the tracked
+   migration set alone. Before writing provisioning SQL, recover and version
+   the authoritative baseline DDL or produce a reviewed schema-only export
+   from the isolated Neon branch.
+
+2. **The current Auth runtime cannot create the initial owner membership.**
+   Migration 010 grants `pos_neon_auth` SELECT only on
+   `tenant_memberships`. This is correct for ordinary session authentication,
+   but it means the existing Auth pool cannot perform the required membership
+   INSERT. Do not broaden this role casually. The provisioning design must
+   separately specify a constrained Auth-side membership-creation boundary
+   (and its exact database identity, RLS policy, audit behavior, and tests).
+
+3. **No provisioning API is registered.** `server.ts` currently mounts health,
+   auth, retail, restaurant, and purchasing routers only. The App Owner guard
+   is a request-level check based on the session query result; it is not a
+   substitute for transaction-time authorization. The new
+   `runWithPlatformOwnerAuthorization` helper supplies that stronger
+   revalidation/locking boundary, but no route calls it yet.
+
+4. **The App Owner authorization helper is not a provisioning service.**
+   Its callback contract requires the protected Business DB transaction to
+   commit before returning. It does not solve cross-database request
+   idempotency, membership creation, uncertain commit outcomes, or
+   reconciliation. Those must be implemented as a separate durable workflow.
+
+### Safe next implementation order
+
+- Recover and review the authoritative tenant/subscription DDL from the
+  isolated branch without changing it.
+- Specify a separate least-privilege Auth membership writer and a separate
+  Business provisioning boundary. Neither may rely on caller-controlled
+  `app.role` values as proof of App Owner authority.
+- Define the durable idempotency/reconciliation ledger and exact state
+  transitions before adding route handlers.
+- Add pure validation and failure-injection tests first; then add DB adapter
+  tests using synthetic identities. Only after the schema and privilege
+  boundaries are approved should a migration file or live database operation
+  be considered.
+
+These findings are release blockers, not permission to change Neon. No
+migration was applied, no role or function was created, no tenant was
+provisioned, and no PR was merged or deployed.

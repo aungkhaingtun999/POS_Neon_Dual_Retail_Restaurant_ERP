@@ -405,3 +405,19 @@ not pretend the two PostgreSQL databases share an atomic transaction.
 transaction has been run, and migration 013 has not been applied. The
 Business callback remains an injected contract; no tenant/subscription SQL
 writer is implemented by this module.
+
+### Transaction commit clarification
+
+The membership writer uses the App Owner authorization helper's explicit
+Auth-transaction commit mode. Read-only App Owner authorization callbacks
+continue to roll back their Auth transaction after the protected Business
+transaction commits. The membership writer is the narrow exception: after the
+Business callback returns committed tenant evidence and the Auth membership
+insert succeeds, it commits the Auth transaction so the membership is durable.
+
+The production entry point acquires one dedicated Auth connection and runs one
+authorization transaction; it does not nest a second transaction on the same
+connection. If Auth commit fails, the connection is destroyed and the request
+must be treated as an uncertain/partial saga outcome for durable-ledger
+reconciliation. The Business tenant may already exist, so automatic tenant
+recreation is prohibited.

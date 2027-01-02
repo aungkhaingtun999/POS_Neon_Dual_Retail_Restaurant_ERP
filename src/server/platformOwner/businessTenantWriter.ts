@@ -93,7 +93,7 @@ export async function ensureBusinessTenantWithClient(
   // Never silently adopt an older or partially-created tenant by email. That
   // case requires an explicit App Owner reconciliation decision.
   const ownerTenant = await client.query<{ tenant_id: string }>(
-    'SELECT tenant_id FROM public.tenants WHERE owner_email=$1 FOR UPDATE',
+    'SELECT tenant_id FROM public.tenants WHERE lower(owner_email)=lower($1) FOR UPDATE',
     [owner.email],
   );
   if (ownerTenant.rowCount) {

@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const migration = readFileSync(
+  new URL('../../../migrations/015_platform_owner_provisioning_runtime.sql', import.meta.url),
+  'utf8',
+);
+
+test('requires a restricted, non-inheriting dedicated provisioning login', () => {
+  assert.match(migration, /pos_neon_provisioner must be provisioned out-of-band/);
+  assert.match(migration, /rolsuper OR role_info\.rolbypassrls OR role_info\.rolcreaterole/);
+  assert.match(migration, /ALTER ROLE pos_neon_provisioner NOINHERIT/);
+});
+
+test('provisioner receives only tenant and subscription select/insert grants', () => {
+  assert.match(migration, /REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM pos_neon_provisioner/);
+  assert.match(migration, /GRANT SELECT,INSERT ON TABLE public\.tenants,public\.subscriptions TO pos_neon_provisioner/);
+  assert.doesNotMatch(migration, /GRANT[^;]*UPDATE[^;]*pos_neon_provisioner/is);
+  assert.doesNotMatch(migration, /GRANT[^;]*DELETE[^;]*pos_neon_provisioner/is);
+});
+
+test('replaces caller-controlled platform_admin GUC policy branches', () => {
+  assert.match(migration, /current_user='pos_neon_provisioner'/);
+  assert.match(migration, /DROP POLICY IF EXISTS tenants_select_policy/);
+  assert.match(migration, /DROP POLICY IF EXISTS tenants_write_admin_only/);
+  assert.match(migration, /DROP POLICY IF EXISTS sub_tenant_iso/);
+  assert.match(migration, /DROP POLICY IF EXISTS sub_admin_write/);
+  assert.doesNotMatch(migration, /current_setting\('app\.role'.*platform_admin/is);
+});
+
+test('documents the dedicated connection secret and negative privilege tests', () => {
+  assert.match(migration, /PROVISIONING_DATABASE_URL/);
+  assert.match(migration, /pos_neon_app cannot read all tenants or write tenants\/subscriptions/);
+  assert.match(migration, /Never expose it to Vite\/browser variables/);
+});

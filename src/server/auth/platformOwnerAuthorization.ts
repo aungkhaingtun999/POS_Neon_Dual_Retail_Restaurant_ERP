@@ -75,7 +75,9 @@ export async function runWithPlatformOwnerAuthorization<T>(
     return result;
   } catch (error) {
     if (transactionOpen) {
-      await authClient.query('ROLLBACK').catch(() => undefined);
+      const clientDestroyed = await finishReadOnlyAuthorizationTransaction(authClient);
+      transactionOpen = false;
+      if (clientDestroyed) onClientDestroyed?.();
     }
     throw error;
   }

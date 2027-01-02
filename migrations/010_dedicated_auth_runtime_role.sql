@@ -1,20 +1,37 @@
 -- Dedicated least-privilege authentication runtime.
--- Apply only after migrations 006-008 have been reviewed and approved.
--- Set pos_neon_auth password out-of-band; never store it in this repository.
+-- Provision pos_neon_auth as a restricted Neon read_write role on public, set
+-- its password out-of-band, then run this migration as the database owner.
 BEGIN;
 
-DO $$
+DO $role$
+DECLARE role_info record;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pos_neon_auth') THEN
-    CREATE ROLE pos_neon_auth LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+  SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolcanlogin
+    INTO role_info
+    FROM pg_roles
+   WHERE rolname = 'pos_neon_auth';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'pos_neon_auth must be provisioned as a restricted Neon role before migration 010';
   END IF;
-END $$;
+  IF role_info.rolsuper OR role_info.rolbypassrls OR role_info.rolcreaterole
+     OR role_info.rolcreatedb OR role_info.rolreplication OR NOT role_info.rolcanlogin THEN
+    RAISE EXCEPTION 'pos_neon_auth has unsafe role attributes; refuse auth privilege provisioning';
+  END IF;
+END $role$;
 
-ALTER ROLE pos_neon_auth NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+ALTER ROLE pos_neon_auth NOINHERIT;
 GRANT CONNECT ON DATABASE pos_firebase_backup TO pos_neon_auth;
 GRANT USAGE ON SCHEMA public TO pos_neon_auth;
 
--- Remove every auth-table privilege from the business runtime role.
+-- Neon-managed read_write roles can receive broad current/default grants.
+-- Remove all business-table and future-table access before granting auth-only
+-- privileges below. This also keeps future business tables closed by default.
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM pos_neon_auth;
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM pos_neon_auth;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM pos_neon_auth;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM pos_neon_auth;
+
+-- Remove every auth-table privilege from PUBLIC and the business runtime role.
 REVOKE ALL PRIVILEGES ON TABLE
   public.app_users,
   public.tenant_memberships,
@@ -52,11 +69,10 @@ GRANT USAGE, SELECT ON SEQUENCE public.auth_audit_events_id_seq TO pos_neon_auth
 COMMIT;
 
 -- REQUIRED OUT-OF-BAND SETUP:
--- 1. Set a unique high-entropy password for pos_neon_auth in Neon Console.
--- 2. Configure AUTH_DATABASE_URL with this role in the server secret manager.
+-- 1. Create pos_neon_auth with restricted read_write access to pos_firebase_backup/public.
+-- 2. Set a unique high-entropy password and configure AUTH_DATABASE_URL in the server secret manager.
 -- 3. Keep DATABASE_URL configured with pos_neon_app, never pos_backup_owner.
 -- 4. Verify pos_neon_auth is NOSUPERUSER, NOBYPASSRLS, NOCREATEROLE,
---    NOINHERIT and does not own any application table.
--- 5. Verify pos_neon_app cannot SELECT/INSERT/UPDATE/DELETE auth tables.
--- 6. Verify pos_neon_auth cannot access tenant business tables.
--- 7. Do not enable either runtime role until the negative tests pass.
+--    NOCREATEDB, NOREPLICATION, NOINHERIT and owns no application table.
+-- 5. Verify pos_neon_app cannot access auth tables and pos_neon_auth cannot access business tables.
+-- 6. Do not enable either runtime role until the synthetic negative tests pass.

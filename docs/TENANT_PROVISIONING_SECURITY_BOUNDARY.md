@@ -455,3 +455,43 @@ Do not treat a client-supplied state or timestamp as evidence.
 grant, role, function, or row was created or changed in Neon. Static tests and
 the exact feature-branch CI are required before considering it ready for a
 synthetic database review.
+
+## 17. Row-locked durable ledger repository (2027-01-02)
+
+Added `src/server/platformOwner/provisioningLedgerRepository.ts` and synthetic
+unit tests.
+
+The repository accepts only a caller-owned Auth transaction client and the
+already verified App Owner principal. It does not acquire a pool, open or
+close transactions, or execute against Neon by itself. This keeps transaction
+ownership with the authorization/membership orchestration layer.
+
+Its operations are:
+
+1. `createOrLockProvisioningRequest`: insert the initial row once using the
+   unique idempotency key; on conflict, lock the existing row `FOR UPDATE`,
+   then require the same verified requester and server-computed payload hash.
+   A row belonging to another App Owner is reported as a generic conflict.
+2. `recordBusinessCommit`: record the canonical tenant ID and Business
+   commit marker only after the caller has observed a successful Business
+   transaction commit. A different tenant cannot replace existing evidence.
+3. `recordMembershipCommit`: require the exact matching Business evidence,
+   then write the membership marker. It is designed to run in the same Auth
+   transaction as the owner-membership insert, so membership and its ledger
+   evidence either commit together or roll back together.
+4. `recordProvisioningCompleted`: finalize only after both commit markers
+   exist. Completion is idempotent.
+5. `recordProvisioningFailure`: write a normalized failure code without
+   erasing any durable commit evidence. Completed and terminal records are
+   immutable.
+
+Every state-changing operation first locks the request row. The repository
+does not accept caller-supplied requester IDs, state values, commit timestamps,
+tenant IDs from an HTTP payload, or payload digests. Tenant IDs passed to the
+Business-evidence method must originate from the committed Business callback.
+
+**Integration still pending:** the current membership writer has not yet been
+changed to call `recordMembershipCommit` in its membership transaction. No
+provisioning route or Business tenant/subscription writer is mounted. The
+repository and tests are source-only; migrations 013 and 014 remain unapplied.
+No Neon SQL writes, migrations, role changes, or deployments were performed.

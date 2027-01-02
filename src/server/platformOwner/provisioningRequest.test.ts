@@ -32,6 +32,24 @@ test('canonicalizes safe request fields and excludes owner identity', () => {
   assert.equal('ownerEmail' in request, false);
 });
 
+test('requires a valid App Owner-selected tenant-owner email', () => {
+  for (const tenantOwnerEmail of ['', 'not-an-email', 'missing-at.example.invalid', 'a'.repeat(250) + '@example.invalid']) {
+    assert.throws(
+      () => canonicalizeProvisioningRequest({ ...valid, tenantOwnerEmail }),
+      ProvisioningInputError,
+    );
+  }
+});
+
+test('binds the approved tenant-owner email into the idempotency payload hash', () => {
+  const first = canonicalizeProvisioningRequest(valid);
+  const changedOwner = canonicalizeProvisioningRequest({
+    ...valid,
+    tenantOwnerEmail: 'different-owner@example.invalid',
+  });
+  assert.notEqual(provisioningPayloadHash(first), provisioningPayloadHash(changedOwner));
+});
+
 test('normalizes idempotency UUID casing and Unicode normalization', () => {
   const request = canonicalizeProvisioningRequest({
     ...valid,

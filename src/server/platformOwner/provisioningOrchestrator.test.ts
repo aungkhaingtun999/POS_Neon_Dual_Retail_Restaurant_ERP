@@ -27,13 +27,13 @@ const request = {
   region: 'MM-YGN',
 };
 
-function fakeEnvironment(options: { existingTenantId?: string | null; membershipExists?: boolean } = {}) {
+function fakeEnvironment(options: { existingTenantId?: string | null; membershipExists?: boolean; state?: string } = {}) {
   let ledger = {
     id: 'synthetic-ledger-id',
     idempotency_key: request.idempotencyKey,
     payload_hash: '',
     requested_by: principal.userId,
-    state: options.existingTenantId ? 'business_committed' : 'requested',
+    state: options.state ?? (options.existingTenantId ? 'business_committed' : 'requested'),
     tenant_id: options.existingTenantId ?? null,
     business_committed_at: options.existingTenantId ? new Date() : null,
     membership_committed_at: null as Date | null,
@@ -145,4 +145,23 @@ test('retries an existing Business tenant without creating a second tenant', asy
   assert.equal(result.created, false);
   assert.equal(result.ledger.state, 'completed');
   assert.equal(fake.transactionCount, 4);
+});
+
+test('terminal failure blocks before invoking the Business callback', async () => {
+  const fake = fakeEnvironment({ state: 'terminal_failure' });
+  let businessCalled = false;
+  await assert.rejects(
+    provisionTenantWithOwnerMembership(
+      principal,
+      request,
+      async () => {
+        businessCalled = true;
+        return { tenantId, tenantOwnerUserId: ownerId };
+      },
+      fake.runAuthTransaction,
+    ),
+    /terminal and cannot be resumed/,
+  );
+  assert.equal(businessCalled, false);
+  assert.equal(fake.transactionCount, 1);
 });

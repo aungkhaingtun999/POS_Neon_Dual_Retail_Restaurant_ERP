@@ -69,6 +69,8 @@ function fakeEnvironment(options: { existingTenantId?: string | null; membership
           ledger = { ...ledger, membership_committed_at: new Date(), state: 'membership_committed', last_error_code: null };
         } else if (sql.includes('completed_at=now()')) {
           ledger = { ...ledger, completed_at: new Date(), state: 'completed', last_error_code: null };
+        } else if (sql.includes('SET state=$3,last_error_code=$4')) {
+          ledger = { ...ledger, state: String(values?.[2]), last_error_code: String(values?.[3]) };
         }
         return { rowCount: 1, rows: [{ ...ledger }] };
       }
@@ -145,9 +147,10 @@ test('does not start membership phase if Business ensure fails', async () => {
     ),
     /synthetic business failure/,
   );
-  assert.equal(fake.transactionCount, 1);
+  assert.equal(fake.transactionCount, 2);
   assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), false);
-  assert.equal(fake.ledger.state, 'requested');
+  assert.equal(fake.ledger.state, 'retryable_failure');
+  assert.equal(fake.ledger.last_error_code, 'business_provisioning_failed');
 });
 
 test('retries an existing Business tenant without creating a second tenant', async () => {
@@ -300,4 +303,44 @@ test('rejects owner identity changes before writing membership', async () => {
   assert.equal(businessCommitted, true);
   assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), false);
   assert.equal(fake.transactionCount, 3);
+});
+
+
+test('annotates membership identity conflicts as reconciliation-required without losing Business evidence', async () => {
+  const fake = fakeEnvironment();
+  await assert.rejects(
+    provisionTenantWithOwnerMembership(
+      principal,
+      request,
+      async (_canonical, approvedOwner) => ({ tenantId, tenantOwnerUserId: approvedOwner.userId }),
+      fake.runAuthTransaction,
+    ),
+    /identity changed during provisioning/,
+  );
+  assert.equal(fake.ledger.state, 'reconciliation_required');
+  assert.equal(fake.ledger.tenant_id, tenantId);
+  assert.ok(fake.ledger.business_committed_at);
+  assert.equal(fake.ledger.membership_committed_at, null);
+  assert.equal(fake.ledger.last_error_code, 'identity_or_membership_conflict');
+});
+
+test('preserves the original Business error when App Owner authorization prevents failure annotation', async () => {
+  const fake = fakeEnvironment();
+  let calls = 0;
+  const revokedRunner: AuthTransactionRunner = async (p, work) => {
+    calls += 1;
+    if (calls > 1) throw new Error('synthetic authorization revoked');
+    return fake.runAuthTransaction(p, work);
+  };
+  await assert.rejects(
+    provisionTenantWithOwnerMembership(
+      principal,
+      request,
+      async () => { throw new Error('synthetic Business unavailable'); },
+      revokedRunner,
+    ),
+    /synthetic Business unavailable/,
+  );
+  assert.equal(fake.ledger.state, 'requested');
+  assert.equal(fake.transactionCount, 1);
 });

@@ -39,3 +39,11 @@ test('documents the dedicated connection secret and negative privilege tests', (
   assert.match(migration, /pos_neon_app cannot read all tenants or write tenants\/subscriptions/);
   assert.match(migration, /Never expose it to Vite\/browser variables/);
 });
+
+test('keeps the durable ledger inside the Auth-only runtime privilege allowlist', () => {
+  const databaseRuntime = readFileSync(
+    new URL('../db.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(databaseRuntime, /platform_owner_provisioning_requests/);
+});

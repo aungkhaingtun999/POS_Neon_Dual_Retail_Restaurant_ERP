@@ -21,6 +21,25 @@ export const pool = new Pool({
   application_name: 'pos-neon-business-runtime',
 });
 
+// Platform provisioning is isolated from ordinary tenant/business runtime.
+// Never fall back to DATABASE_URL or AUTH_DATABASE_URL for this identity.
+const provisioningConnectionString = process.env.PROVISIONING_DATABASE_URL;
+const provisioningPool = provisioningConnectionString
+  ? new Pool({
+      ...poolOptions,
+      connectionString: provisioningConnectionString,
+      max: Number(process.env.PROVISIONING_PG_POOL_MAX ?? 2),
+      application_name: 'pos-neon-provisioning-runtime',
+    })
+  : null;
+
+export function getProvisioningPool(): Pool {
+  if (!provisioningPool) {
+    throw new Error('PROVISIONING_DATABASE_URL is required for App Owner tenant provisioning.');
+  }
+  return provisioningPool;
+}
+
 // Authentication uses a separate database identity. Never fall back to the
 // business DATABASE_URL: that role must not have auth-table privileges.
 const authConnectionString = process.env.AUTH_DATABASE_URL;
@@ -39,6 +58,10 @@ export function getAuthPool(): Pool {
   }
   return authPool;
 }
+
+provisioningPool?.on('error', (error) => {
+  console.error('Unexpected idle provisioning database client error:', error.message);
+});
 
 authPool?.on('error', (error) => {
   console.error('Unexpected idle authentication database client error:', error.message);

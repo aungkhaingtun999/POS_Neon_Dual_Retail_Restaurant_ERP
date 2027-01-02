@@ -32,6 +32,14 @@ export type EnsureBusinessTenant = (
   existingTenantId: string | null,
 ) => Promise<EnsuredBusinessTenant>;
 
+export type AuthTransactionRunner = <T>(
+  principal: AuthorizationPrincipal,
+  work: (client: Pick<PoolClient, 'query'>) => Promise<T>,
+) => Promise<T>;
+
+const productionAuthTransaction: AuthTransactionRunner = (principal, work) =>
+  withActivePlatformOwnerAuthorization(principal, work, true);
+
 async function setOwnerRlsContext(
   client: Pick<PoolClient, 'query'>,
   principal: AuthorizationPrincipal,
@@ -83,12 +91,13 @@ export async function provisionTenantWithOwnerMembership(
   principal: AuthorizationPrincipal,
   rawRequest: unknown,
   ensureBusinessTenant: EnsureBusinessTenant,
+  runAuthTransaction: AuthTransactionRunner = productionAuthTransaction,
 ): Promise<ProvisioningOrchestrationResult> {
   const request = canonicalizeProvisioningRequest(rawRequest);
   const payloadHash = provisioningPayloadHash(request);
 
   // Phase 1: durably claim/lock the request before any Business write.
-  const initial = await withActivePlatformOwnerAuthorization(
+  const initial = await runAuthTransaction(
     principal,
     async (client) => {
       await setOwnerRlsContext(client, principal);

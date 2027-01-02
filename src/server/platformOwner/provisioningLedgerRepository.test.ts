@@ -23,6 +23,7 @@ const principal: AuthorizationPrincipal = {
 const request: CanonicalProvisioningRequest = {
   idempotencyKey: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   businessName: 'Synthetic Shop',
+  tenantOwnerEmail: 'tenant-owner@example.invalid',
   businessType: 'retail',
   tier: 'basic',
   cycle: 'monthly',

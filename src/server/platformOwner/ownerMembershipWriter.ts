@@ -93,7 +93,7 @@ export async function provisionOwnerMembershipAfterBusinessCommit(
       tenantOwnerUserId: committed.tenantOwnerUserId,
       created: false,
     };
-  });
+  }, undefined, true);
 }
 
 

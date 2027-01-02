@@ -1,13 +1,13 @@
-# Tenant Provisioning Security Boundary — Design Decision
+# Tenant Provisioning Security Boundary — Implementation & Release Gate
 
-**Status:** Design only; implementation and database changes are not authorized by this document.
+**Status:** Application implementation is present on the feature branch. Database migrations and role setup remain source-only and are NOT applied. Live tenant provisioning is blocked until the isolated-branch security preflight and explicit database-change approval.
 **Scope:** Standalone POS Neon ERP, App Owner-approved creation of a new tenant and its initial subscription.
 **Target branch:** `feat/complete-firebase-domain-migration-20270102`
 **Database:** Isolated Neon branch `local-run-neon-integration-20270102` only for later synthetic verification.
 
-## 1. Current verified gap
+## 1. Current implementation state
 
-The application has Google OAuth identity verification, an App Owner authorization ledger, tenant membership reads, tenant entitlement checks, and tenant-scoped Retail/Restaurant/Purchasing routers. It does not currently register a tenant provisioning or App Owner administration router.
+The application has Google OAuth identity verification, an App Owner authorization ledger, tenant membership reads, tenant entitlement checks, tenant-scoped Retail/Restaurant/Purchasing routers, and a source-wired App Owner provisioning API at `POST /api/platform-owner/tenants/provision`. The React application now displays an App Owner-only Tenant Onboarding & Approval panel when `/api/auth/me` confirms `platformOwner: true`.
 
 The existing authorization policy has three independent gates:
 1. Verified Google identity.
@@ -39,25 +39,17 @@ A future provisioning API must satisfy every item below:
 - Fail closed on missing authorization, role/configuration mismatch, or either database being unavailable.
 - Use synthetic users and tenants only for tests. No production deployment or real customer records.
 
-## 3. Database privilege boundary — decision required before implementation
+## 3. Database privilege boundary — selected source design, not yet enabled
 
 **Rejected:** setting `app.role='platform_admin'` or `billing_worker` from the ordinary `pos_neon_app` connection. These are caller-controlled transaction settings and cannot safely serve as proof of App Owner authorization.
 
-**Rejected:** granting broad tenant/subscription DML to `pos_neon_auth`. Authentication credentials must remain unable to write business records.
+**Rejected:** granting tenant/subscription DML to `pos_neon_auth`. The Auth credential must not write Business tenant or subscription records.
 
-**Not yet approved:** a dedicated login-capable `pos_neon_provisioner` role with direct INSERT grants and permissive provisioning RLS policies. Although it can be restricted to a small set of tables and kept server-side, compromise of that credential could still create arbitrary tenant records. This option needs a separate threat-model review.
+**Selected for isolated synthetic verification:** a dedicated login-capable `pos_neon_provisioner` identity. Migration 015 grants it SELECT/INSERT only on `tenants` and `subscriptions`, removes the caller-controlled administrative GUC policy paths, and binds privileged RLS policy branches to `current_user='pos_neon_provisioner'`. The application requires a separate `PROVISIONING_DATABASE_URL` and verifies exact role attributes, memberships, object ownership, schema privileges, table privileges, sequence privileges, and executable SECURITY DEFINER functions.
 
-**Candidate for evaluation:** a narrowly scoped database-owned provisioning function, callable only by a dedicated restricted runtime identity. The function would:
-- accept only validated, explicit provisioning fields and an idempotency key;
-- generate the tenant ID inside the trusted database boundary;
-- insert the tenant and initial subscription in one transaction;
-- enforce uniqueness and request replay rules;
-- return only the resulting tenant identifier and provisioning result;
-- expose no generic tenant update/delete or arbitrary SQL capability.
+This remains a high-impact credential and must be created out-of-band with a unique high-entropy secret, no role memberships, no elevated attributes, and server-only storage. Migration 015 and the credential are not applied/configured. The role must be tested with negative cross-role/RLS tests before any provisioning write is authorized.
 
-A SECURITY DEFINER function is not approved by default. The current `verifyRuntimeDatabaseRoles()` intentionally rejects any executable SECURITY DEFINER function. If this candidate is selected, the role verifier must be changed only with an explicit allowlist that validates the exact function OID/signature, owner, volatility, search_path, body/referenced objects, execute grants, and the function owner's minimal privileges. Tests must prove that the function cannot be repurposed to read or mutate unrelated tenant/business data. A function with unsafe search_path or an over-privileged owner is a release blocker.
-
-Before selecting this candidate, compare it against a non-login owner role plus a dedicated provisioning API boundary and document the chosen threat model. No SECURITY DEFINER function or role is created by this ADR.
+No SECURITY DEFINER function is used or allowed by the current runtime verifier.
 
 ## 4. Provisioning state machine
 
@@ -73,10 +65,10 @@ Use a durable, server-generated `provisioning_request_id` and idempotency key. T
 
 The state machine must be monotonic where possible. A retry must inspect durable records and continue from the last confirmed state rather than create a second tenant, subscription, or membership. The exact placement of the provisioning request ledger (Auth DB or a separate coordination store) and its retention policy remain design decisions.
 
-## 5. API contract to implement after approval
+## 5. Implemented API contract (source-wired; database gate remains)
 
-Proposed server-only route:
-- `POST /api/platform-owner/tenants`
+Server-only route:
+- `POST /api/platform-owner/tenants/provision`
 
 Required checks:
 1. Exact-origin/CSRF middleware.
@@ -115,15 +107,15 @@ No route should allow an App Owner to submit arbitrary SQL, arbitrary role names
 - Concurrent requests for the same owner email cannot create duplicate active tenant ownership.
 - All tests use a dedicated synthetic Neon branch and isolated test credentials.
 
-## 7. Rollout gates
+## 7. Remaining rollout gates
 
-1. Approve the threat model and choose the database privilege boundary.
-2. Implement the provisioning ledger/state machine and narrowly scoped DB boundary on the feature branch.
-3. Add route/service/unit tests and deterministic two-pool integration tests.
-4. Run lint, unit tests, build, and opt-in Neon synthetic tests against the isolated branch.
-5. Audit role grants, RLS policies, function ownership/ACLs (if applicable), idempotency, and failure recovery.
-6. Update the PR with exact tested commit and evidence.
-7. Obtain separate explicit authorization before applying any migration to a shared database, merging a PR, or deploying.
+1. Perform a complete read-only preflight on the isolated Neon branch: legacy duplicate owner emails, duplicate active memberships, existing role grants/memberships, RLS enable/force state, policy definitions, migration prerequisites, and exact schema compatibility.
+2. Review migrations 013–017 as one ordered security batch. Resolve every preflight conflict before any application.
+3. Obtain explicit approval before creating the dedicated provisioner login or applying any SQL migration. Do not use owner credentials as a runtime workaround.
+4. After approved isolated setup, run negative cross-role/RLS tests and synthetic two-database failure/retry tests.
+5. Run lint, full unit tests, production build, and the integrated local smoke suite against the exact tested feature-branch SHA.
+6. Update PR #2 with exact evidence. Keep it draft/unmerged until separate review and authorization.
+7. Obtain separate explicit authorization before applying migrations to a shared database, merging a PR, or deploying.
 
 ## 8. Explicit non-actions
 
@@ -673,3 +665,12 @@ Migration 015 also performs a case-insensitive duplicate-owner-email preflight
 before creating its unique index. If legacy tenant records contain email
 duplicates that differ only by casing, the migration aborts and requires
 manual reconciliation rather than silently choosing an existing tenant.
+
+
+## 23. Current feature-branch and local UI verification (2027-01-02)
+
+The App Owner onboarding panel is now implemented in `src/App.tsx` and `src/style.css`. The browser session check confirms `authenticated: true` and `platformOwner: true`; the panel is visible only for the server-resolved active App Owner principal. Ordinary Retail/Restaurant access remains membership- and entitlement-gated. The UI does not grant tenant access by itself.
+
+The latest feature-branch commits add the App Owner onboarding form and style it. Push CI and pull-request CI passed for the exact latest UI commit `f31278d5ae87b9b6699f05932a4c2f6e14ec63e6` (App checks: success). PR #2 remains open, draft, and unmerged.
+
+**Not yet verified:** local PowerShell lint/test/build after pulling the latest commit, provisioner credential setup, migrations 013–017 application, synthetic end-to-end tenant provisioning, hosted deployment, and production readiness. Do not submit the onboarding form until the isolated database role/migration review and explicit approval are complete. No tenant, subscription, or membership rows were written as part of this UI work.

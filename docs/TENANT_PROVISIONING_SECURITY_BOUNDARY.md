@@ -668,3 +668,8 @@ rejects any sequence privileges and any executable SECURITY DEFINER function,
 in addition to checking table privileges, role memberships, schema CREATE,
 and object ownership. This keeps the provisioner limited to its two intended
 tables and prevents a function-based privilege escalation path.
+
+Migration 015 also performs a case-insensitive duplicate-owner-email preflight
+before creating its unique index. If legacy tenant records contain email
+duplicates that differ only by casing, the migration aborts and requires
+manual reconciliation rather than silently choosing an existing tenant.

@@ -26,6 +26,7 @@ export interface ProvisioningRequestInput {
 export interface CanonicalProvisioningRequest {
   readonly idempotencyKey: string;
   readonly businessName: string;
+  readonly tenantOwnerEmail: string;
   readonly businessType: ProvisionableBusinessType;
   readonly tier: ProvisionableTier;
   readonly cycle: ProvisionableCycle;
@@ -69,7 +70,7 @@ export function canonicalizeProvisioningRequest(input: unknown): CanonicalProvis
   }
 
   const tenantOwnerEmail = requireString(value.tenantOwnerEmail, 'tenantOwnerEmail').trim().toLowerCase();
-  if (tenantOwnerEmail.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(tenantOwnerEmail)) {
+  if (tenantOwnerEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(tenantOwnerEmail)) {
     throw new ProvisioningInputError('tenantOwnerEmail', 'A valid tenant-owner email is required.');
   }
 

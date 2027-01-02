@@ -28,7 +28,7 @@ const request = {
   region: 'MM-YGN',
 };
 
-function fakeEnvironment(options: { existingTenantId?: string | null; membershipExists?: boolean; state?: string; ownerChanges?: boolean } = {}) {
+function fakeEnvironment(options: { existingTenantId?: string | null; membershipExists?: boolean; state?: string; ownerChanges?: boolean; failCommitTransaction?: number } = {}) {
   let ledger = {
     id: 'synthetic-ledger-id',
     idempotency_key: request.idempotencyKey,
@@ -86,9 +86,19 @@ function fakeEnvironment(options: { existingTenantId?: string | null; membership
     },
   };
   let transactionCount = 0;
+  let injectedCommitFailureUsed = false;
   const runAuthTransaction: AuthTransactionRunner = async (_principal, work) => {
     transactionCount += 1;
-    return work(client as unknown as Pick<PoolClient, 'query'>);
+    const ledgerBefore = { ...ledger };
+    const membershipBefore = membershipExists;
+    const result = await work(client as unknown as Pick<PoolClient, 'query'>);
+    if (!injectedCommitFailureUsed && options.failCommitTransaction === transactionCount) {
+      injectedCommitFailureUsed = true;
+      ledger = ledgerBefore;
+      membershipExists = membershipBefore;
+      throw new Error('synthetic Auth transaction commit failure');
+    }
+    return result;
   };
   return { runAuthTransaction, calls, get transactionCount() { return transactionCount; }, get ledger() { return ledger; } };
 }
@@ -157,6 +167,39 @@ test('retries an existing Business tenant without creating a second tenant', asy
   assert.equal(result.created, false);
   assert.equal(result.ledger.state, 'completed');
   assert.equal(fake.transactionCount, 4);
+});
+
+
+test('recovers the same Business tenant when Auth evidence commit fails after Business commit', async () => {
+  const fake = fakeEnvironment({ failCommitTransaction: 2 });
+  let businessCalls = 0;
+  const ensureBusiness = async (_canonical: typeof request, approvedOwner: { userId: string }, existingTenantId: string | null) => {
+    businessCalls += 1;
+    // The business writer's durable subscription idempotency key recovers the
+    // same tenant even when the Auth ledger still has no business evidence.
+    assert.equal(existingTenantId, null);
+    return { tenantId, tenantOwnerUserId: approvedOwner.userId };
+  };
+
+  await assert.rejects(
+    provisionTenantWithOwnerMembership(principal, request, ensureBusiness, fake.runAuthTransaction),
+    /synthetic Auth transaction commit failure/,
+  );
+  assert.equal(fake.ledger.state, 'requested');
+  assert.equal(fake.ledger.tenant_id, null);
+  assert.equal(businessCalls, 1);
+  assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), false);
+
+  const result = await provisionTenantWithOwnerMembership(
+    principal,
+    request,
+    ensureBusiness,
+    fake.runAuthTransaction,
+  );
+  assert.equal(businessCalls, 2);
+  assert.equal(result.tenantId, tenantId);
+  assert.equal(result.ledger.state, 'completed');
+  assert.equal(fake.ledger.tenant_id, tenantId);
 });
 
 test('terminal failure blocks before invoking the Business callback', async () => {

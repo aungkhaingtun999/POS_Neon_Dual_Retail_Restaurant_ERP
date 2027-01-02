@@ -635,3 +635,11 @@ The policy is defense in depth; the GUC is not cryptographic proof.
 
 Migration 016 is not applied. No role, policy, table, or data was changed in
 Neon.
+
+New tenant rows intentionally retain the schema's `Registered` lifecycle and
+`Registered` onboarding stage. The initial subscription record does not by
+itself grant POS entitlement. The existing tenant middleware requires an
+explicit entitled lifecycle (`Active`, `Trial`, or `Grace`) and valid
+subscription/trial/grace dates. This provisioning path therefore does not
+silently activate unpaid tenants or invent a trial duration. Activation and
+payment/trial policy remain a separate App Owner/billing decision.

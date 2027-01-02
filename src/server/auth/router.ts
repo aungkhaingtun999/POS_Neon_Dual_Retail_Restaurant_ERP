@@ -178,6 +178,8 @@ authRouter.get('/google/callback', createAuthRateLimiter('google-callback', 20, 
     if (!userResult.rowCount) throw new Error('This account is not active.');
 
     const user = userResult.rows[0];
+    // Auth RLS scopes membership reads and audit inserts to this verified user.
+    await db.query("SELECT set_config('app.current_user_id', $1, true)", [user.id]);
     const owner = configuredOwnerSubjects().has(user.google_sub);
     const ownerResult = owner
       ? await db.query(

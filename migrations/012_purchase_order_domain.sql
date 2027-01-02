@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS public.purchase_orders (
   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   has_variance boolean NOT NULL DEFAULT false,
   idempotency_key text,
+  request_fingerprint text,
   posted_purchase_id text,
   posted_at timestamptz,
   cancel_reason text,
@@ -72,6 +73,8 @@ CREATE TABLE IF NOT EXISTS public.purchase_orders (
     (receive_admin_override AND length(trim(coalesce(receive_override_reason,''))) >= 5)),
   CHECK (posted_at IS NULL OR status IN ('partially_received','completed','completed_variance'))
 );
+
+ALTER TABLE public.purchase_orders ADD COLUMN IF NOT EXISTS request_fingerprint text;
 
 CREATE INDEX IF NOT EXISTS idx_purchase_orders_tenant_status_created
   ON public.purchase_orders(tenant_id,status,created_at DESC);

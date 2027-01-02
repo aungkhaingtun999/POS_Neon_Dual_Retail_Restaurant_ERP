@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import type { AuthorizationPrincipal } from '../auth/authorizationPrincipal.ts';
 import { withActivePlatformOwnerAuthorization } from '../auth/platformOwnerAuthorization.ts';
+import { resolveApprovedTenantOwner, type ApprovedTenantOwner } from '../auth/tenantOwnerApproval.ts';
 import {
   canonicalizeProvisioningRequest,
   provisioningPayloadHash,
@@ -29,6 +30,7 @@ export interface ProvisioningOrchestrationResult {
 
 export type EnsureBusinessTenant = (
   request: CanonicalProvisioningRequest,
+  approvedOwner: ApprovedTenantOwner,
   existingTenantId: string | null,
 ) => Promise<EnsuredBusinessTenant>;
 
@@ -97,11 +99,13 @@ export async function provisionTenantWithOwnerMembership(
   const payloadHash = provisioningPayloadHash(request);
 
   // Phase 1: durably claim/lock the request before any Business write.
-  const initial = await runAuthTransaction(
+  const { ledger: initial, approvedOwner } = await runAuthTransaction(
     principal,
     async (client) => {
       await setOwnerRlsContext(client, principal);
-      return createOrLockProvisioningRequest(client, principal, request, payloadHash);
+      const owner = await resolveApprovedTenantOwner(client, request.tenantOwnerEmail);
+      const ledger = await createOrLockProvisioningRequest(client, principal, request, payloadHash);
+      return { ledger, approvedOwner: owner };
     },
   );
 
@@ -111,10 +115,10 @@ export async function provisionTenantWithOwnerMembership(
 
   // Phase 2: ensure or recover the Business tenant. The callback MUST be
   // idempotent by request.idempotencyKey, including uncertain commit retries.
-  const business = await ensureBusinessTenant(request, initial.tenantId);
+  const business = await ensureBusinessTenant(request, approvedOwner, initial.tenantId);
   if (!business.tenantId || business.tenantId.trim() !== business.tenantId
     || (initial.tenantId !== null && initial.tenantId !== business.tenantId)
-    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(business.tenantOwnerUserId)) {
+    || business.tenantOwnerUserId !== approvedOwner.userId) {
     throw new Error('Business tenant recovery returned inconsistent tenant-owner evidence.');
   }
 
@@ -133,11 +137,15 @@ export async function provisionTenantWithOwnerMembership(
     principal,
     async (client) => {
       await setOwnerRlsContext(client, principal);
+      const currentOwner = await resolveApprovedTenantOwner(client, request.tenantOwnerEmail);
+      if (currentOwner.userId !== approvedOwner.userId) {
+        throw new Error('Approved tenant-owner identity changed during provisioning; reconciliation is required.');
+      }
       const result = await insertOrReplayOwnerMembership(
         client,
         principal,
         business.tenantId,
-        business.tenantOwnerUserId,
+        currentOwner.userId,
       );
       await recordMembershipCommit(client, principal, request.idempotencyKey, business.tenantId);
       return result;

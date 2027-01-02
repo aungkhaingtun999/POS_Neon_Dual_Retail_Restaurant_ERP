@@ -28,7 +28,7 @@ const request = {
   region: 'MM-YGN',
 };
 
-function fakeEnvironment(options: { existingTenantId?: string | null; membershipExists?: boolean; state?: string } = {}) {
+function fakeEnvironment(options: { existingTenantId?: string | null; membershipExists?: boolean; state?: string; ownerChanges?: boolean } = {}) {
   let ledger = {
     id: 'synthetic-ledger-id',
     idempotency_key: request.idempotencyKey,
@@ -43,12 +43,17 @@ function fakeEnvironment(options: { existingTenantId?: string | null; membership
   };
   const calls: string[] = [];
   let membershipExists = options.membershipExists ?? false;
+  let ownerLookupCount = 0;
   const client = {
     async query(sql: string, values?: unknown[]) {
       calls.push(sql);
       if (sql.includes('set_config')) return { rowCount: 1, rows: [{ set_config: principal.userId }] };
       if (sql.includes('FROM public.app_users')) {
-        return { rowCount: 1, rows: [{ id: ownerId, email: request.tenantOwnerEmail }] };
+        ownerLookupCount += 1;
+        const resolvedId = options.ownerChanges && ownerLookupCount > 1
+          ? '33333333-3333-4333-8333-333333333333'
+          : ownerId;
+        return { rowCount: 1, rows: [{ id: resolvedId, email: request.tenantOwnerEmail }] };
       }
       if (sql.includes('INSERT INTO public.platform_owner_provisioning_requests')) {
         ledger.payload_hash = String(values?.[1] ?? '');
@@ -171,4 +176,24 @@ test('terminal failure blocks before invoking the Business callback', async () =
   );
   assert.equal(businessCalled, false);
   assert.equal(fake.transactionCount, 1);
+});
+
+test('rejects owner identity changes before writing membership', async () => {
+  const fake = fakeEnvironment({ ownerChanges: true });
+  let businessCommitted = false;
+  await assert.rejects(
+    provisionTenantWithOwnerMembership(
+      principal,
+      request,
+      async (_canonical, approvedOwner) => {
+        businessCommitted = true;
+        return { tenantId, tenantOwnerUserId: approvedOwner.userId };
+      },
+      fake.runAuthTransaction,
+    ),
+    /identity changed during provisioning/,
+  );
+  assert.equal(businessCommitted, true);
+  assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), false);
+  assert.equal(fake.transactionCount, 3);
 });

@@ -10,6 +10,7 @@ import {
 const valid = {
   idempotencyKey: '8f8d9f10-6c5e-4f12-9d2c-3f5e7a9b1c20',
   businessName: '  Sample Dual Store  ',
+  tenantOwnerEmail: 'tenant-owner@example.invalid',
   businessType: 'dual',
   tier: 'enterprise',
   cycle: 'monthly',

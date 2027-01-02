@@ -31,7 +31,7 @@ test('App Owner guard rejects a request without a verified session principal', (
 test('App Owner guard rejects a non-owner principal', () => {
   const res = responseRecorder();
   let nextCalled = false;
-  const req = { auth: { isPlatformOwner: false } } as AuthenticatedRequest;
+  const req = { auth: { isPlatformOwner: false } } as PlatformOwnerGuardRequest;
   requirePlatformOwner(req, res as never, () => { nextCalled = true; });
   assert.equal(res.statusCode, 403);
   assert.deepEqual(res.body, { error: 'Active App Owner authorization is required.' });
@@ -41,7 +41,7 @@ test('App Owner guard rejects a non-owner principal', () => {
 test('App Owner guard allows only a principal marked by the server session query', () => {
   const res = responseRecorder();
   let nextCalled = false;
-  const req = { auth: { isPlatformOwner: true } } as AuthenticatedRequest;
+  const req = { auth: { isPlatformOwner: true } } as PlatformOwnerGuardRequest;
   requirePlatformOwner(req, res as never, () => { nextCalled = true; });
   assert.equal(res.statusCode, 200);
   assert.equal(nextCalled, true);

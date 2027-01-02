@@ -128,3 +128,36 @@ No route should allow an App Owner to submit arbitrary SQL, arbitrary role names
 ## 8. Explicit non-actions
 
 This document does not apply migrations, run SQL writes, create roles/functions/tables, create tenant records, alter credentials, merge PRs, change `main`, or deploy any environment.
+
+
+## 9. Isolated-branch catalog audit (2027-01-02)
+
+Read-only catalog inspection was performed against Neon branch
+`local-run-neon-integration-20270102` (`br-wandering-salad-bs4jxrdf`),
+database `pos_firebase_backup`. No SQL data writes or schema changes were run.
+
+Confirmed table constraints:
+
+- `tenants.owner_email` is globally unique; `tenant_id` is the primary key.
+- `subscriptions.tenant_id` is a restrictive FK to tenants; `idempotency_key` is globally unique; a partial unique index allows only one row per tenant where `cancel_at_period_end=false`.
+- `tenant_memberships` has a unique `(tenant_id,user_id)` key and requires `approved_by` and `approved_at` when status is active.
+- `platform_owner_authorizations.user_id` is unique; status is constrained to active/suspended/revoked.
+
+Confirmed RLS catalog state:
+
+- `tenants` and `subscriptions` both have RLS enabled and FORCE RLS.
+- Their admin write policies authorize `app.role` values `platform_admin` or `billing_worker`; tenant read policies also accept those values.
+- `tenant_memberships` has FORCE RLS and the auth read policy is scoped to `app.current_user_id`.
+- `auth_audit_events` has FORCE RLS and its insert policy is scoped to `app.current_user_id`.
+- `platform_owner_authorizations` has RLS disabled on this isolated branch.
+
+**Security consequence:** the business runtime's current transaction helper sets
+`app.role='tenant_member'`, which is appropriately non-admin. The privileged
+tenant/subscription policies depend on a custom GUC, not a database-authenticated
+role identity. Therefore a future implementation must not let the ordinary
+business runtime set an admin GUC and then use the existing admin policies as
+proof of App Owner authorization. The active App Owner ledger check must occur
+server-side, and the database write boundary must be independently constrained.
+
+This catalog evidence reinforces the decision gate in section 3. It does not
+authorize changing policies, granting roles, or applying migrations.

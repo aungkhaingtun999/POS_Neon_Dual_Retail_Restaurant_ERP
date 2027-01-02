@@ -40,6 +40,12 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM pos_neon_pro
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM pos_neon_provisioner;
 GRANT SELECT,INSERT ON TABLE public.tenants,public.subscriptions TO pos_neon_provisioner;
 
+-- Email identity is case-insensitive. Prevent parallel provisioning requests
+-- from creating two tenants for the same verified owner email with casing
+-- differences; preflight lookup alone is not a concurrency guarantee.
+CREATE UNIQUE INDEX IF NOT EXISTS tenants_owner_email_lower_uniq
+  ON public.tenants (lower(owner_email));
+
 -- The previous PUBLIC policies trusted caller-set app.role values. Any
 -- business-runtime connection could set those values itself. Replace those
 -- privileged branches with a dedicated login-role identity check.

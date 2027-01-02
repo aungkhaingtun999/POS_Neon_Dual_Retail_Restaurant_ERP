@@ -100,6 +100,7 @@ export async function runWithPlatformOwnerAuthorization<T>(
 export async function withActivePlatformOwnerAuthorization<T>(
   principal: AuthorizationPrincipal,
   work: (authClient: Pick<PoolClient, 'query' | 'release'>) => Promise<T>,
+  commitAuthTransaction = false,
 ): Promise<T> {
   // Defer DB module initialization so the pure transaction helper can be unit-tested without DATABASE_URL.
   const { getAuthPool } = await import('../db.ts');
@@ -111,6 +112,7 @@ export async function withActivePlatformOwnerAuthorization<T>(
       client,
       work,
       () => { clientDestroyed = true; },
+      commitAuthTransaction,
     );
   } finally {
     if (!clientDestroyed) client.release();

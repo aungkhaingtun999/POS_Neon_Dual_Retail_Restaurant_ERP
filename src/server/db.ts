@@ -236,6 +236,22 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='public' AND c.relowner=r.oid
             ) AS owns_public_relation,
+            EXISTS (
+              SELECT 1 FROM pg_proc p
+               JOIN pg_namespace n ON n.oid=p.pronamespace
+              WHERE n.nspname='public' AND p.prosecdef
+                AND has_function_privilege(current_user,p.oid,'EXECUTE')
+            ) AS has_executable_security_definer_functions,
+            EXISTS (
+              SELECT 1 FROM pg_class c
+               JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND c.relkind='S'
+                AND (
+                  has_sequence_privilege(current_user,c.oid,'USAGE')
+                  OR has_sequence_privilege(current_user,c.oid,'SELECT')
+                  OR has_sequence_privilege(current_user,c.oid,'UPDATE')
+                )
+            ) AS has_any_sequence_privileges,
             has_table_privilege(current_user,'public.tenants','SELECT') AS can_select_tenants,
             has_table_privilege(current_user,'public.tenants','INSERT') AS can_insert_tenants,
             has_table_privilege(current_user,'public.tenants','UPDATE') AS can_update_tenants,
@@ -275,6 +291,8 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
     || provisionerRole.has_role_memberships
     || provisionerRole.can_create_in_public
     || provisionerRole.owns_public_relation
+    || provisionerRole.has_executable_security_definer_functions
+    || provisionerRole.has_any_sequence_privileges
     || !provisionerRole.can_select_tenants
     || !provisionerRole.can_insert_tenants
     || provisionerRole.can_update_tenants

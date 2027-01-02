@@ -19,6 +19,7 @@ const ownerId = '22222222-2222-4222-8222-222222222222';
 const request = {
   idempotencyKey: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   businessName: 'Synthetic Shop',
+  tenantOwnerEmail: 'tenant-owner@example.invalid',
   businessType: 'retail',
   tier: 'basic',
   cycle: 'monthly',

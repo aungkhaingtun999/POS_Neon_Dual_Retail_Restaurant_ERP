@@ -1,5 +1,4 @@
 import type { PoolClient } from 'pg';
-import { getAuthPool } from '../db.ts';
 import type { AuthorizationPrincipal } from './authorizationPrincipal.ts';
 import { finishReadOnlyAuthorizationTransaction } from './authorizationTransaction.ts';
 
@@ -88,6 +87,8 @@ export async function withActivePlatformOwnerAuthorization<T>(
   principal: AuthorizationPrincipal,
   work: () => Promise<T>,
 ): Promise<T> {
+  // Defer DB module initialization so the pure transaction helper can be unit-tested without DATABASE_URL.
+  const { getAuthPool } = await import('../db.ts');
   const client = await getAuthPool().connect();
   let clientDestroyed = false;
   try {

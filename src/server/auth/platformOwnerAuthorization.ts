@@ -25,7 +25,7 @@ export class PlatformOwnerAuthorizationError extends Error {
 export async function runWithPlatformOwnerAuthorization<T>(
   principal: AuthorizationPrincipal,
   authClient: Pick<PoolClient, 'query' | 'release'>,
-  work: () => Promise<T>,
+  work: (authClient: Pick<PoolClient, 'query' | 'release'>) => Promise<T>,
   onClientDestroyed?: () => void,
 ): Promise<T> {
   if (!principal?.userId || !principal.googleSub || !principal.sessionTokenHash) {
@@ -65,7 +65,7 @@ export async function runWithPlatformOwnerAuthorization<T>(
       throw new PlatformOwnerAuthorizationError('Active App Owner authorization is required.', 403);
     }
 
-    const result = await work();
+    const result = await work(authClient);
     // The callback has already committed its protected Business transaction.
     // Release Auth row locks without risking a false failure after that commit.
     const clientDestroyed = await finishReadOnlyAuthorizationTransaction(authClient);

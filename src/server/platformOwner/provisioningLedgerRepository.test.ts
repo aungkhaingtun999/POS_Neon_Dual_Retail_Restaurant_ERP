@@ -189,8 +189,8 @@ test('failure annotations preserve durable commit evidence and validate error co
   assert.equal(result.tenantId, tenantId);
   assert.ok(result.businessCommittedAt);
   assert.equal(result.lastErrorCode, 'auth_unavailable');
-  assert.throws(
-    () => recordProvisioningFailure(fake.client, principal, request.idempotencyKey, 'retryable_failure', 'Bad Code'),
+  await assert.rejects(
+    recordProvisioningFailure(fake.client, principal, request.idempotencyKey, 'retryable_failure', 'Bad Code'),
     ProvisioningLedgerInvariantError,
   );
 });

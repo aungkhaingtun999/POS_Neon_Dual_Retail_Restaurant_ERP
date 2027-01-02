@@ -188,7 +188,8 @@ test('recovers the same Business tenant when Auth evidence commit fails after Bu
     provisionTenantWithOwnerMembership(principal, request, ensureBusiness, fake.runAuthTransaction),
     /synthetic Auth transaction commit failure/,
   );
-  assert.equal(fake.ledger.state, 'requested');
+  assert.equal(fake.ledger.state, 'retryable_failure');
+  assert.equal(fake.ledger.last_error_code, 'business_evidence_write_failed');
   assert.equal(fake.ledger.tenant_id, null);
   assert.equal(businessCalls, 1);
   assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), false);
@@ -220,7 +221,9 @@ test('rolls back membership and ledger evidence together when the membership tra
     provisionTenantWithOwnerMembership(principal, request, ensureBusiness, fake.runAuthTransaction),
     /synthetic Auth transaction commit failure/,
   );
-  assert.equal(fake.ledger.state, 'business_committed');
+  assert.equal(fake.ledger.state, 'retryable_failure');
+  assert.equal(fake.ledger.last_error_code, 'membership_provisioning_failed');
+  assert.ok(fake.ledger.business_committed_at);
   assert.equal(fake.ledger.membership_committed_at, null);
   assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), true);
 
@@ -249,7 +252,8 @@ test('replays an existing membership after completion-ledger commit failure with
     provisionTenantWithOwnerMembership(principal, request, ensureBusiness, fake.runAuthTransaction),
     /synthetic Auth transaction commit failure/,
   );
-  assert.equal(fake.ledger.state, 'membership_committed');
+  assert.equal(fake.ledger.state, 'retryable_failure');
+  assert.equal(fake.ledger.last_error_code, 'completion_record_failed');
   assert.ok(fake.ledger.membership_committed_at);
   assert.equal(fake.ledger.completed_at, null);
 

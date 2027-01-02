@@ -1,0 +1,130 @@
+# Tenant Provisioning Security Boundary — Design Decision
+
+**Status:** Design only; implementation and database changes are not authorized by this document.
+**Scope:** Standalone POS Neon ERP, App Owner-approved creation of a new tenant and its initial subscription.
+**Target branch:** `feat/complete-firebase-domain-migration-20270102`
+**Database:** Isolated Neon branch `local-run-neon-integration-20270102` only for later synthetic verification.
+
+## 1. Current verified gap
+
+The application has Google OAuth identity verification, an App Owner authorization ledger, tenant membership reads, tenant entitlement checks, and tenant-scoped Retail/Restaurant/Purchasing routers. It does not currently register a tenant provisioning or App Owner administration router.
+
+The existing authorization policy has three independent gates:
+1. Verified Google identity.
+2. Active server-side tenant membership.
+3. Active tenant lifecycle and subscription entitlement.
+
+The current business runtime uses `pos_neon_app`; authentication uses `pos_neon_auth`. Neither should be promoted to a broad privileged runtime role. The ordinary business RLS context is deliberately fixed to `tenant_member`.
+
+The existing tenant and subscription schema provides:
+- `tenants.tenant_id` as the primary key.
+- Unique `tenants.owner_email`.
+- `subscriptions.tenant_id` referencing `tenants.tenant_id`.
+- Unique `subscriptions.idempotency_key`.
+- A partial unique index allowing only one non-cancelled current subscription per tenant.
+
+## 2. Security invariants
+
+A future provisioning API must satisfy every item below:
+
+- Require a live authenticated session and revalidate an active `platform_owner_authorizations` row server-side for the exact immutable user ID.
+- Do not trust browser-supplied `isPlatformOwner`, tenant IDs, owner user IDs, subscription status, price, tier, or role claims.
+- Accept only validated business inputs. Resolve the owner user ID and verified email from the authenticated server-side identity record.
+- Generate a new tenant ID server-side. Never accept a client-selected tenant ID and never reuse a previous tenant ID.
+- Create tenant and initial subscription atomically within one Business DB transaction.
+- Use a required idempotency key bound to the authenticated App Owner and a canonical hash of the validated request. Same key + same request replays the original result; same key + different request is rejected.
+- Create the initial owner membership in the Auth DB only after the Business transaction succeeds. Because Auth and Business are separate databases, explicitly handle partial completion with a durable provisioning request and retry/reconciliation states. Never claim cross-database atomicity.
+- Do not issue a usable tenant session/membership until tenant and subscription creation are confirmed.
+- Write audit records for request, approval, completion, failure, and reconciliation without logging tokens, secrets, or raw session cookies.
+- Fail closed on missing authorization, role/configuration mismatch, or either database being unavailable.
+- Use synthetic users and tenants only for tests. No production deployment or real customer records.
+
+## 3. Database privilege boundary — decision required before implementation
+
+**Rejected:** setting `app.role='platform_admin'` or `billing_worker` from the ordinary `pos_neon_app` connection. These are caller-controlled transaction settings and cannot safely serve as proof of App Owner authorization.
+
+**Rejected:** granting broad tenant/subscription DML to `pos_neon_auth`. Authentication credentials must remain unable to write business records.
+
+**Not yet approved:** a dedicated login-capable `pos_neon_provisioner` role with direct INSERT grants and permissive provisioning RLS policies. Although it can be restricted to a small set of tables and kept server-side, compromise of that credential could still create arbitrary tenant records. This option needs a separate threat-model review.
+
+**Candidate for evaluation:** a narrowly scoped database-owned provisioning function, callable only by a dedicated restricted runtime identity. The function would:
+- accept only validated, explicit provisioning fields and an idempotency key;
+- generate the tenant ID inside the trusted database boundary;
+- insert the tenant and initial subscription in one transaction;
+- enforce uniqueness and request replay rules;
+- return only the resulting tenant identifier and provisioning result;
+- expose no generic tenant update/delete or arbitrary SQL capability.
+
+A SECURITY DEFINER function is not approved by default. The current `verifyRuntimeDatabaseRoles()` intentionally rejects any executable SECURITY DEFINER function. If this candidate is selected, the role verifier must be changed only with an explicit allowlist that validates the exact function OID/signature, owner, volatility, search_path, body/referenced objects, execute grants, and the function owner's minimal privileges. Tests must prove that the function cannot be repurposed to read or mutate unrelated tenant/business data. A function with unsafe search_path or an over-privileged owner is a release blocker.
+
+Before selecting this candidate, compare it against a non-login owner role plus a dedicated provisioning API boundary and document the chosen threat model. No SECURITY DEFINER function or role is created by this ADR.
+
+## 4. Provisioning state machine
+
+Use a durable, server-generated `provisioning_request_id` and idempotency key. The proposed states are:
+
+- `requested`: authenticated App Owner request accepted and durably recorded.
+- `business_committed`: tenant and initial subscription exist and their IDs are recorded.
+- `membership_committed`: the initial owner membership is active in Auth DB.
+- `completed`: all required steps have been confirmed.
+- `retryable_failure`: a transient failure occurred; the same request can resume safely.
+- `terminal_failure`: validation or policy failure; no automatic retry.
+- `reconciliation_required`: commit outcome is uncertain or the two databases disagree.
+
+The state machine must be monotonic where possible. A retry must inspect durable records and continue from the last confirmed state rather than create a second tenant, subscription, or membership. The exact placement of the provisioning request ledger (Auth DB or a separate coordination store) and its retention policy remain design decisions.
+
+## 5. API contract to implement after approval
+
+Proposed server-only route:
+- `POST /api/platform-owner/tenants`
+
+Required checks:
+1. Exact-origin/CSRF middleware.
+2. Live session validation.
+3. Active App Owner ledger revalidation for the current user.
+4. Server-side validation and normalization of business name, business type, currency, region, tier, billing cycle, amount in minor units, and idempotency key.
+5. Durable request creation or lookup.
+6. Business transaction: create tenant and initial subscription through the approved narrow privilege boundary.
+7. Auth transaction: create the initial owner membership with `approved_by` equal to the verified App Owner user ID and server-generated `approved_at`.
+8. Mark completed only after both databases confirm their respective commits.
+9. Return the new tenant ID and a safe status; never return credentials or authorization internals.
+
+No route should allow an App Owner to submit arbitrary SQL, arbitrary role names, arbitrary status transitions, or a pre-existing tenant ID.
+
+## 6. Required tests before merge
+
+### Unit and route tests
+- Missing session, expired/revoked session, suspended user, revoked/suspended App Owner ledger: deny.
+- Tenant member without App Owner authorization: deny.
+- Browser-forged owner flag or user ID: ignored/denied.
+- Invalid business name, currency, tier, cycle, amount, or idempotency key: deny.
+- Same idempotency key and same canonical payload: replay original tenant.
+- Same idempotency key with changed payload: conflict.
+- Different idempotency keys: create distinct tenant IDs.
+- Re-registration using an email already assigned to an active tenant: deny; no implicit transfer.
+- Owner membership must be bound to the verified user and new tenant only.
+
+### Database and failure tests
+- Tenant + subscription creation rolls back together on any Business DB failure.
+- No tenant or subscription DML is possible through `pos_neon_auth`.
+- Ordinary `pos_neon_app` cannot use provisioning privilege or set a privileged RLS context to bypass policy.
+- The provisioning credential/function cannot read or mutate unrelated business tables.
+- Simulate Auth DB failure after Business commit; retry must resume the same request and must not duplicate the tenant/subscription.
+- Simulate uncertain Business COMMIT acknowledgement; reconciliation must determine whether the tenant exists using the idempotency record.
+- Concurrent duplicate requests with the same key create exactly one tenant and one initial subscription.
+- Concurrent requests for the same owner email cannot create duplicate active tenant ownership.
+- All tests use a dedicated synthetic Neon branch and isolated test credentials.
+
+## 7. Rollout gates
+
+1. Approve the threat model and choose the database privilege boundary.
+2. Implement the provisioning ledger/state machine and narrowly scoped DB boundary on the feature branch.
+3. Add route/service/unit tests and deterministic two-pool integration tests.
+4. Run lint, unit tests, build, and opt-in Neon synthetic tests against the isolated branch.
+5. Audit role grants, RLS policies, function ownership/ACLs (if applicable), idempotency, and failure recovery.
+6. Update the PR with exact tested commit and evidence.
+7. Obtain separate explicit authorization before applying any migration to a shared database, merging a PR, or deploying.
+
+## 8. Explicit non-actions
+
+This document does not apply migrations, run SQL writes, create roles/functions/tables, create tenant records, alter credentials, merge PRs, change `main`, or deploy any environment.

@@ -104,8 +104,12 @@ export async function provisionTenantWithOwnerMembership(
     principal,
     async (client) => {
       await setOwnerRlsContext(client, principal);
-      const owner = await resolveApprovedTenantOwner(client, request.tenantOwnerEmail);
       const ledger = await createOrLockProvisioningRequest(client, principal, request, payloadHash);
+      const owner = await resolveApprovedTenantOwner(
+        client,
+        request.tenantOwnerEmail,
+        ledger.tenantId,
+      );
       return { ledger, approvedOwner: owner };
     },
   );
@@ -138,7 +142,11 @@ export async function provisionTenantWithOwnerMembership(
     principal,
     async (client) => {
       await setOwnerRlsContext(client, principal);
-      const currentOwner = await resolveApprovedTenantOwner(client, request.tenantOwnerEmail);
+      const currentOwner = await resolveApprovedTenantOwner(
+        client,
+        request.tenantOwnerEmail,
+        business.tenantId,
+      );
       if (currentOwner.userId !== approvedOwner.userId) {
         throw new Error('Approved tenant-owner identity changed during provisioning; reconciliation is required.');
       }

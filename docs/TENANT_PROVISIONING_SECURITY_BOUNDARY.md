@@ -722,3 +722,39 @@ role out-of-band, review exact migration ordering and grants, and prepare
 negative tests proving the ordinary app role cannot use caller-set admin GUCs
 to read all tenants or write tenant/subscription rows. This read-only audit
 does not authorize any of those changes.
+
+
+## 25. Provisioning failure-state integration gap (2027-01-02)
+
+A source-level cross-check of the provisioning orchestrator and ledger
+repository found that `recordProvisioningFailure()` is implemented and unit
+tested, but the production `provisionTenantWithOwnerMembership()` orchestrator
+does not currently call it. Consequently, a phase failure can leave the
+durable ledger at its last successful state (for example, `requested` or
+`business_committed`) with no `last_error_code`, even though a retry remains
+safe because the Business writer and membership phase are idempotent.
+
+This is not evidence of duplicate tenant creation, but it weakens operational
+visibility and makes the declared `retryable_failure` /
+`reconciliation_required` states less useful than intended.
+
+### Required follow-up before provisioning release
+
+- Add a narrowly scoped failure-annotation path after the initial ledger claim.
+- Never attempt to annotate after App Owner authorization has been revoked or
+  when the idempotency key belongs to another requester / payload.
+- Preserve all existing Business and membership commit evidence.
+- Use only normalized, non-sensitive error codes; never persist raw SQL errors,
+  user input, credentials, or stack traces.
+- Treat identity conflicts and uncertain cross-database outcomes as
+  reconciliation-required only when evidence supports that classification;
+  otherwise use retryable failure.
+- If the annotation transaction itself fails, preserve the original error and
+  rely on durable commit evidence for retry.
+- Add tests for failures before Business commit, after Business commit, during
+  membership commit, and when App Owner authorization is revoked.
+- Do not make this change by applying SQL to the live Neon branch. It is an
+  application-code and synthetic-test change first.
+
+Release gate: this gap must be closed and covered by CI before enabling the
+Tenant Provisioning UI against a configured dedicated provisioner role.

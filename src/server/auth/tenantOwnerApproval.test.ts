@@ -24,7 +24,9 @@ test('resolves the canonical user ID from an active verified Auth account', asyn
     userId: '22222222-2222-4222-8222-222222222222',
     email: 'tenant-owner@example.invalid',
   });
-  assert.deepEqual(fake.calls[0].values, ['tenant-owner@example.invalid']);
+  assert.deepEqual(fake.calls[0].values, ['tenant-owner@example.invalid', null]);
+  assert.match(fake.calls[0].sql, /NOT EXISTS/);
+  assert.match(fake.calls[0].sql, /membership\.tenant_id<>\$2/);
   assert.match(fake.calls[0].sql, /email_verified=true/);
   assert.match(fake.calls[0].sql, /status='active'/);
   assert.match(fake.calls[0].sql, /FOR SHARE/);
@@ -48,4 +50,14 @@ test('rejects malformed and ambiguous owner identity input', async () => {
     resolveApprovedTenantOwner(fake.client, 'owner@example.invalid'),
     /ambiguous/,
   );
+});
+
+test('permits only the same tenant membership during an idempotent retry', async () => {
+  const fake = fakeClient([{
+    id: '22222222-2222-4222-8222-222222222222',
+    email: 'tenant-owner@example.invalid',
+  }]);
+  await resolveApprovedTenantOwner(fake.client, 'tenant-owner@example.invalid', 'store_existing');
+  assert.deepEqual(fake.calls[0].values, ['tenant-owner@example.invalid', 'store_existing']);
+  assert.match(fake.calls[0].sql, /membership\.tenant_id<>\$2/);
 });

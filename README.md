@@ -73,7 +73,7 @@ Invoke-RestMethod http://localhost:3000/api/health/db
 
 A successful response must report `ok: true`, `connected: true`, and `schemaReady: true`. The app and API run in one Express process. Vite middleware serves the React UI in development; the same server serves `dist/` in production.
 
-After both restricted runtime connection strings are configured, optionally run the stricter startup role check by adding `VERIFY_DATABASE_ROLES=1` to `.env`. If it fails, stop and investigate the role grants; do not replace the runtime credentials with the owner role to bypass the check.
+**Important:** the optional `VERIFY_DATABASE_ROLES=1` check verifies all three identities: `pos_neon_app`, `pos_neon_auth`, and `pos_neon_provisioner`. The third identity is used only for App Owner tenant provisioning and requires `PROVISIONING_DATABASE_URL`, an out-of-band restricted `pos_neon_provisioner` login, and the reviewed provisioning-role setup in migrations 014–017. Those migrations and the provisioner role are not part of the basic Local Run setup yet. Until that setup is explicitly completed on the isolated branch, leave `VERIFY_DATABASE_ROLES` unset; normal development startup uses the app and auth URLs only. Never use the database owner credential as a workaround.
 
 ## Current backend foundation
 

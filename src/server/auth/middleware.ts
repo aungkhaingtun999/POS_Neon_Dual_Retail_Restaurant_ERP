@@ -70,13 +70,25 @@ export async function requireTenantAccess(req: AuthenticatedRequest, res: Respon
   try {
     // Membership is the source of tenant authority. Do not join RLS-protected
     // tenant/subscription tables before setting the verified tenant GUCs.
-    const memberships = await getAuthPool().query(
-      `SELECT tenant_id, role
-         FROM public.tenant_memberships
-        WHERE user_id=$1 AND status='active'
-        ORDER BY created_at ASC`,
-      [req.auth.userId],
-    );
+    const authClient = await getAuthPool().connect();
+    let memberships;
+    try {
+      await authClient.query('BEGIN');
+      await authClient.query("SELECT set_config('app.current_user_id', $1, true)", [req.auth.userId]);
+      memberships = await authClient.query(
+        `SELECT tenant_id, role
+           FROM public.tenant_memberships
+          WHERE user_id=$1 AND status='active'
+          ORDER BY created_at ASC`,
+        [req.auth.userId],
+      );
+      await authClient.query('COMMIT');
+    } catch (error) {
+      await authClient.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      authClient.release();
+    }
     if (memberships.rowCount !== 1) {
       res.status(403).json({
         error: memberships.rowCount

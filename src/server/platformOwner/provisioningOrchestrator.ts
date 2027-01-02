@@ -1,0 +1,154 @@
+import type { PoolClient } from 'pg';
+import type { AuthorizationPrincipal } from '../auth/authorizationPrincipal.ts';
+import { withActivePlatformOwnerAuthorization } from '../auth/platformOwnerAuthorization.ts';
+import {
+  canonicalizeProvisioningRequest,
+  provisioningPayloadHash,
+  type CanonicalProvisioningRequest,
+} from './provisioningRequest.ts';
+import {
+  createOrLockProvisioningRequest,
+  recordBusinessCommit,
+  recordMembershipCommit,
+  recordProvisioningCompleted,
+  type ProvisioningLedgerSnapshot,
+} from './provisioningLedgerRepository.ts';
+
+export interface EnsuredBusinessTenant {
+  readonly tenantId: string;
+  readonly tenantOwnerUserId: string;
+}
+
+export interface ProvisioningOrchestrationResult {
+  readonly tenantId: string;
+  readonly tenantOwnerUserId: string;
+  readonly membershipId: string;
+  readonly created: boolean;
+  readonly ledger: ProvisioningLedgerSnapshot;
+}
+
+export type EnsureBusinessTenant = (
+  request: CanonicalProvisioningRequest,
+  existingTenantId: string | null,
+) => Promise<EnsuredBusinessTenant>;
+
+async function setOwnerRlsContext(
+  client: Pick<PoolClient, 'query'>,
+  principal: AuthorizationPrincipal,
+): Promise<void> {
+  await client.query(
+    "SELECT set_config('app.current_user_id', $1, true)",
+    [principal.userId],
+  );
+}
+
+async function insertOrReplayOwnerMembership(
+  client: Pick<PoolClient, 'query'>,
+  principal: AuthorizationPrincipal,
+  tenantId: string,
+  tenantOwnerUserId: string,
+): Promise<{ membershipId: string; created: boolean }> {
+  const inserted = await client.query<{ id: string }>(
+    `INSERT INTO public.tenant_memberships
+       (tenant_id,user_id,role,status,approved_by,approved_at)
+     VALUES ($1,$2,'owner','active',$3,now())
+     ON CONFLICT (tenant_id,user_id) DO NOTHING
+     RETURNING id`,
+    [tenantId, tenantOwnerUserId, principal.userId],
+  );
+  if (inserted.rowCount) return { membershipId: inserted.rows[0].id, created: true };
+
+  const existing = await client.query<{ id: string }>(
+    `SELECT id
+       FROM public.tenant_memberships
+      WHERE tenant_id=$1 AND user_id=$2
+        AND role='owner' AND status='active'
+        AND approved_by=$3 AND approved_at IS NOT NULL
+      FOR SHARE`,
+    [tenantId, tenantOwnerUserId, principal.userId],
+  );
+  if (!existing.rowCount) {
+    throw new Error('A conflicting tenant membership exists; manual reconciliation is required.');
+  }
+  return { membershipId: existing.rows[0].id, created: false };
+}
+
+/**
+ * Cross-database provisioning saga. Each Auth phase is independently
+ * authorized and committed. Business writes are delegated to an idempotent
+ * callback keyed by the canonical idempotency key; it must return the same
+ * tenant on retry rather than create a duplicate.
+ */
+export async function provisionTenantWithOwnerMembership(
+  principal: AuthorizationPrincipal,
+  rawRequest: unknown,
+  ensureBusinessTenant: EnsureBusinessTenant,
+): Promise<ProvisioningOrchestrationResult> {
+  const request = canonicalizeProvisioningRequest(rawRequest);
+  const payloadHash = provisioningPayloadHash(request);
+
+  // Phase 1: durably claim/lock the request before any Business write.
+  const initial = await withActivePlatformOwnerAuthorization(
+    principal,
+    async (client) => {
+      await setOwnerRlsContext(client, principal);
+      return createOrLockProvisioningRequest(client, principal, request, payloadHash);
+    },
+    true,
+  );
+
+  // Phase 2: ensure or recover the Business tenant. The callback MUST be
+  // idempotent by request.idempotencyKey, including uncertain commit retries.
+  const business = await ensureBusinessTenant(request, initial.tenantId);
+  if (!business.tenantId || business.tenantId.trim() !== business.tenantId
+    || (initial.tenantId !== null && initial.tenantId !== business.tenantId)
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(business.tenantOwnerUserId)) {
+    throw new Error('Business tenant recovery returned inconsistent tenant-owner evidence.');
+  }
+
+  // Phase 3: persist Business commit evidence independently. If this commit
+  // is uncertain, a retry re-runs the idempotent Business ensure callback.
+  const businessLedger = await withActivePlatformOwnerAuthorization(
+    principal,
+    async (client) => {
+      await setOwnerRlsContext(client, principal);
+      return recordBusinessCommit(client, principal, request.idempotencyKey, business.tenantId);
+    },
+    true,
+  );
+
+  // Phase 4: membership and its ledger marker share one Auth transaction.
+  const membership = await withActivePlatformOwnerAuthorization(
+    principal,
+    async (client) => {
+      await setOwnerRlsContext(client, principal);
+      const result = await insertOrReplayOwnerMembership(
+        client,
+        principal,
+        business.tenantId,
+        business.tenantOwnerUserId,
+      );
+      await recordMembershipCommit(client, principal, request.idempotencyKey, business.tenantId);
+      return result;
+    },
+    true,
+  );
+
+  // Phase 5: completion is an idempotent, separately authorized ledger update.
+  const completed = await withActivePlatformOwnerAuthorization(
+    principal,
+    async (client) => {
+      await setOwnerRlsContext(client, principal);
+      return recordProvisioningCompleted(client, principal, request.idempotencyKey);
+    },
+    true,
+  );
+
+  return {
+    tenantId: business.tenantId,
+    tenantOwnerUserId: business.tenantOwnerUserId,
+    membershipId: membership.membershipId,
+    created: membership.created,
+    ledger: completed ?? businessLedger,
+  };
+}

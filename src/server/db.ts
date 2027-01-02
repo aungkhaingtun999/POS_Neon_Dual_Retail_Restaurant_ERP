@@ -21,6 +21,25 @@ export const pool = new Pool({
   application_name: 'pos-neon-business-runtime',
 });
 
+// Platform provisioning is isolated from ordinary tenant/business runtime.
+// Never fall back to DATABASE_URL or AUTH_DATABASE_URL for this identity.
+const provisioningConnectionString = process.env.PROVISIONING_DATABASE_URL;
+const provisioningPool = provisioningConnectionString
+  ? new Pool({
+      ...poolOptions,
+      connectionString: provisioningConnectionString,
+      max: Number(process.env.PROVISIONING_PG_POOL_MAX ?? 2),
+      application_name: 'pos-neon-provisioning-runtime',
+    })
+  : null;
+
+export function getProvisioningPool(): Pool {
+  if (!provisioningPool) {
+    throw new Error('PROVISIONING_DATABASE_URL is required for App Owner tenant provisioning.');
+  }
+  return provisioningPool;
+}
+
 // Authentication uses a separate database identity. Never fall back to the
 // business DATABASE_URL: that role must not have auth-table privileges.
 const authConnectionString = process.env.AUTH_DATABASE_URL;
@@ -39,6 +58,10 @@ export function getAuthPool(): Pool {
   }
   return authPool;
 }
+
+provisioningPool?.on('error', (error) => {
+  console.error('Unexpected idle provisioning database client error:', error.message);
+});
 
 authPool?.on('error', (error) => {
   console.error('Unexpected idle authentication database client error:', error.message);
@@ -120,7 +143,8 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                    AND c.relname IN (
                      'app_users','tenant_memberships','auth_sessions',
                      'auth_audit_events','platform_owner_authorizations',
-                     'auth_oauth_transactions','auth_rate_limits'
+                     'auth_oauth_transactions','auth_rate_limits',
+                     'platform_owner_provisioning_requests'
                    )
                    AND (
                      has_table_privilege(current_user,c.oid,'SELECT')
@@ -140,7 +164,8 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
                    AND c.relname NOT IN (
                      'app_users','tenant_memberships','auth_sessions',
                      'auth_audit_events','platform_owner_authorizations',
-                     'auth_oauth_transactions','auth_rate_limits'
+                     'auth_oauth_transactions','auth_rate_limits',
+                     'platform_owner_provisioning_requests'
                    )
                    AND (
                      has_table_privilege(current_user,c.oid,'SELECT')
@@ -196,6 +221,89 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
 
   await verify(pool, 'pos_neon_app', 'public.sales');
   await verify(getAuthPool(), 'pos_neon_auth', 'public.app_users');
+
+  const provisioner = await getProvisioningPool().query(
+    `SELECT current_user AS role,
+            r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,
+            r.rolreplication,r.rolinherit,r.rolcanlogin,
+            EXISTS (
+              SELECT 1 FROM pg_auth_members m
+               WHERE m.member=r.oid OR m.roleid=r.oid
+            ) AS has_role_memberships,
+            has_schema_privilege(current_user,'public','CREATE') AS can_create_in_public,
+            EXISTS (
+              SELECT 1 FROM pg_class c
+               JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND c.relowner=r.oid
+            ) AS owns_public_relation,
+            EXISTS (
+              SELECT 1 FROM pg_proc p
+               JOIN pg_namespace n ON n.oid=p.pronamespace
+              WHERE n.nspname='public' AND p.prosecdef
+                AND has_function_privilege(current_user,p.oid,'EXECUTE')
+            ) AS has_executable_security_definer_functions,
+            EXISTS (
+              SELECT 1 FROM pg_class c
+               JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND c.relkind='S'
+                AND (
+                  has_sequence_privilege(current_user,c.oid,'USAGE')
+                  OR has_sequence_privilege(current_user,c.oid,'SELECT')
+                  OR has_sequence_privilege(current_user,c.oid,'UPDATE')
+                )
+            ) AS has_any_sequence_privileges,
+            has_table_privilege(current_user,'public.tenants','SELECT') AS can_select_tenants,
+            has_table_privilege(current_user,'public.tenants','INSERT') AS can_insert_tenants,
+            has_table_privilege(current_user,'public.tenants','UPDATE') AS can_update_tenants,
+            has_table_privilege(current_user,'public.tenants','DELETE') AS can_delete_tenants,
+            has_table_privilege(current_user,'public.subscriptions','SELECT') AS can_select_subscriptions,
+            has_table_privilege(current_user,'public.subscriptions','INSERT') AS can_insert_subscriptions,
+            has_table_privilege(current_user,'public.subscriptions','UPDATE') AS can_update_subscriptions,
+            has_table_privilege(current_user,'public.subscriptions','DELETE') AS can_delete_subscriptions,
+            EXISTS (
+              SELECT 1 FROM pg_class c
+               JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND c.relkind IN ('r','p')
+                AND c.relname NOT IN ('tenants','subscriptions')
+                AND (
+                  has_table_privilege(current_user,c.oid,'SELECT')
+                  OR has_table_privilege(current_user,c.oid,'INSERT')
+                  OR has_table_privilege(current_user,c.oid,'UPDATE')
+                  OR has_table_privilege(current_user,c.oid,'DELETE')
+                  OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+                  OR has_table_privilege(current_user,c.oid,'REFERENCES')
+                  OR has_table_privilege(current_user,c.oid,'TRIGGER')
+                )
+            ) AS has_other_table_privileges
+       FROM pg_roles r
+      WHERE r.rolname=current_user`,
+  );
+  const provisionerRole = provisioner.rows[0];
+  if (!provisionerRole
+    || provisionerRole.role !== 'pos_neon_provisioner'
+    || provisionerRole.rolsuper
+    || provisionerRole.rolbypassrls
+    || provisionerRole.rolcreaterole
+    || provisionerRole.rolcreatedb
+    || provisionerRole.rolreplication
+    || provisionerRole.rolinherit
+    || !provisionerRole.rolcanlogin
+    || provisionerRole.has_role_memberships
+    || provisionerRole.can_create_in_public
+    || provisionerRole.owns_public_relation
+    || provisionerRole.has_executable_security_definer_functions
+    || provisionerRole.has_any_sequence_privileges
+    || !provisionerRole.can_select_tenants
+    || !provisionerRole.can_insert_tenants
+    || provisionerRole.can_update_tenants
+    || provisionerRole.can_delete_tenants
+    || !provisionerRole.can_select_subscriptions
+    || !provisionerRole.can_insert_subscriptions
+    || provisionerRole.can_update_subscriptions
+    || provisionerRole.can_delete_subscriptions
+    || provisionerRole.has_other_table_privileges) {
+    throw new Error('Database runtime role verification failed for pos_neon_provisioner.');
+  }
 }
 
 import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';

@@ -24,6 +24,9 @@ function cookieValue(req: Request, name: string): string | null {
   return null;
 }
 
+
+export { requirePlatformOwner } from './platformOwnerGuard.ts';
+
 export function requireTenantRoles(...allowedRoles: TenantRole[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const role = req.tenantAccess?.role;

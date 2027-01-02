@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 type DbStatus = { ok:boolean; connected?:boolean; provider?:string; database?:string; postgresVersion?:string; missingTables?:string[]; error?:string };
 type User = { id:string; email:string };
+type ProvisioningForm = { businessName:string; tenantOwnerEmail:string; businessType:'retail'|'restaurant'|'dual'; tier:'free'|'basic'|'pro'|'enterprise'; cycle:'monthly'|'annual'; unitPriceMinor:string; region:string };
 type Product = { id:string; sku:string; barcode:string|null; name:string; itemType:string; unit:string; salePrice:string; costPrice:string; trackStock:boolean; isActive:boolean; categoryId:string|null };
 type Table = { id:string; code:string; name:string; zone:string; seats:number; status:string; activeOrderId:string|null };
 type Panel = 'retail'|'restaurant';
@@ -22,6 +23,10 @@ export default function App() {
   const [checking,setChecking] = useState(true);
   const [lastChecked,setLastChecked] = useState('');
   const [user,setUser] = useState<User|null>(null);
+  const [isPlatformOwner,setIsPlatformOwner] = useState(false);
+  const [provisioningBusy,setProvisioningBusy] = useState(false);
+  const [provisioningMessage,setProvisioningMessage] = useState('');
+  const [provisioningForm,setProvisioningForm] = useState<ProvisioningForm>({businessName:'',tenantOwnerEmail:'',businessType:'dual',tier:'basic',cycle:'monthly',unitPriceMinor:'0',region:'MM-01'});
   const [authChecking,setAuthChecking] = useState(true);
   const [panel,setPanel] = useState<Panel>('retail');
   const [products,setProducts] = useState<Product[]>([]);
@@ -52,13 +57,13 @@ export default function App() {
 
   const checkSession = useCallback(async () => {
     setAuthChecking(true);
-    try { const result=await api<{authenticated:boolean;user:User}>('/api/auth/me'); setUser(result.user); }
-    catch { setUser(null); }
+    try { const result=await api<{authenticated:boolean;user:User;platformOwner?:boolean}>('/api/auth/me'); setUser(result.user); setIsPlatformOwner(result.platformOwner===true); }
+    catch { setUser(null); setIsPlatformOwner(false); }
     finally { setAuthChecking(false); }
   },[]);
 
   const loadWorkspace = useCallback(async () => {
-    if (!user) return;
+    if (!user || isPlatformOwner) return;
     setLoading(true); setMessage('');
     try {
       if(panel==='retail') {
@@ -76,7 +81,7 @@ export default function App() {
       }
     } catch(error) { setMessage(error instanceof Error?error.message:'Unable to load workspace.'); }
     finally { setLoading(false); }
-  },[user,panel,search]);
+  },[user,isPlatformOwner,panel,search]);
 
 
 
@@ -145,7 +150,22 @@ export default function App() {
   }
 
   useEffect(()=>{void checkDatabase();void checkSession();},[checkDatabase,checkSession]);
-  useEffect(()=>{if(user) void loadWorkspace();},[user,panel,loadWorkspace]);
+  useEffect(()=>{if(user && !isPlatformOwner) void loadWorkspace();},[user,isPlatformOwner,panel,loadWorkspace]);
+
+  async function submitProvisioning(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if(!isPlatformOwner) { setProvisioningMessage('Active App Owner authorization is required.'); return; }
+    setProvisioningBusy(true); setProvisioningMessage('');
+    try {
+      const result=await api<{tenantId:string;provisioningState:string;created:boolean}>('/api/platform-owner/tenants/provision',{method:'POST',body:JSON.stringify({
+        idempotencyKey:crypto.randomUUID(),businessName:provisioningForm.businessName,tenantOwnerEmail:provisioningForm.tenantOwnerEmail,
+        businessType:provisioningForm.businessType,tier:provisioningForm.tier,cycle:provisioningForm.cycle,
+        unitPriceMinor:Number(provisioningForm.unitPriceMinor),currency:'MMK',region:provisioningForm.region,
+      })});
+      setProvisioningMessage(`Provisioning ${result.provisioningState}. Store ID: ${result.tenantId}. ${result.created?'Owner membership created.':'Existing owner membership confirmed.'}`);
+    } catch(error) { setProvisioningMessage(error instanceof Error?error.message:'Tenant provisioning is not available.'); }
+    finally { setProvisioningBusy(false); }
+  }
 
   return <main className="shell">
     <header className="topbar">
@@ -170,6 +190,23 @@ export default function App() {
       <div className="connection-footer"><small>{lastChecked?`Last checked ${lastChecked}`:'Not checked yet'}</small><button onClick={()=>void checkDatabase()} disabled={checking}>{checking?'Checking…':'Check connection'}</button></div>
     </section>
 
+    {user && isPlatformOwner && <section className="workspace owner-workspace">
+      <p className="eyebrow">APP OWNER CONTROL</p><h2>Tenant onboarding & approval</h2>
+      <p className="owner-intro">Create a new independent tenant and approve its verified Google account as tenant owner. This action writes tenant, subscription, provisioning ledger and membership records only after you submit.</p>
+      <form className="owner-form" onSubmit={submitProvisioning}>
+        <label>Business name<input required minLength={2} maxLength={160} value={provisioningForm.businessName} onChange={e=>setProvisioningForm(v=>({...v,businessName:e.target.value}))}/></label>
+        <label>Verified tenant-owner Google email<input required type="email" value={provisioningForm.tenantOwnerEmail} onChange={e=>setProvisioningForm(v=>({...v,tenantOwnerEmail:e.target.value}))}/></label>
+        <label>Business type<select value={provisioningForm.businessType} onChange={e=>setProvisioningForm(v=>({...v,businessType:e.target.value as ProvisioningForm['businessType']}))}><option value="dual">Retail + Restaurant</option><option value="retail">Retail</option><option value="restaurant">Restaurant</option></select></label>
+        <label>Plan<select value={provisioningForm.tier} onChange={e=>setProvisioningForm(v=>({...v,tier:e.target.value as ProvisioningForm['tier']}))}><option value="free">Free</option><option value="basic">Basic</option><option value="pro">Pro</option><option value="enterprise">Enterprise</option></select></label>
+        <label>Billing cycle<select value={provisioningForm.cycle} onChange={e=>setProvisioningForm(v=>({...v,cycle:e.target.value as ProvisioningForm['cycle']}))}><option value="monthly">Monthly</option><option value="annual">Annual</option></select></label>
+        <label>Price (MMK)<input required type="number" min="0" step="1" value={provisioningForm.unitPriceMinor} onChange={e=>setProvisioningForm(v=>({...v,unitPriceMinor:e.target.value}))}/></label>
+        <label>Region code<input required pattern="[A-Z]{2}-[A-Z0-9-]{2,20}" value={provisioningForm.region} onChange={e=>setProvisioningForm(v=>({...v,region:e.target.value.toUpperCase()}))}/></label>
+        <button type="submit" disabled={provisioningBusy}>{provisioningBusy?'Provisioning…':'Create tenant & approve owner'}</button>
+      </form>
+      {provisioningMessage && <p className="owner-result" role="status">{provisioningMessage}</p>}
+      <p className="owner-warning">Provisioning requires the reviewed Auth and Provisioning database roles and migrations 014–017. If those prerequisites are not installed, the server will reject the request safely. Do not retry with an owner credential or run unreviewed SQL.</p>
+    </section>}
+
     <section className="modules">
       <div className="section-title"><p className="eyebrow">WORKSPACE MODULES</p><h2>Business operations</h2></div>
       <div className="module-grid">
@@ -183,6 +220,7 @@ export default function App() {
         {panel==='retail'&&<input aria-label="Search products" placeholder="Search name, SKU or barcode" value={search} onChange={event=>setSearch(event.target.value)}/>}
       </div>
       {!user?<p className="workspace-empty">Sign in with Google to access an approved tenant workspace. Verified identity alone does not grant tenant access.</p>
+      :isPlatformOwner?<p className="workspace-empty">Use the App Owner onboarding panel above to provision and approve a tenant. POS operations become available after an approved tenant owner signs in with active membership.</p>
       :loading?<p className="workspace-empty">Loading secure tenant data…</p>
       :message?<p className="workspace-error">{message}</p>
       :panel==='retail'?<>

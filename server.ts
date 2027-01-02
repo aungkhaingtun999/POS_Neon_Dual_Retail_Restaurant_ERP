@@ -7,6 +7,8 @@ import { healthRouter } from './src/server/healthRouter.ts';
 import { authRouter } from './src/server/auth/router.ts';
 import { retailRouter } from './src/server/retailRouter.ts';
 import { restaurantRouter } from './src/server/restaurantRouter.ts';
+import { purchaseOrderRouter } from './src/server/purchaseOrderRouter.ts';
+import { platformOwnerRouter } from './src/server/platformOwnerRouter.ts';
 import { originMatches, requireSameOriginForUnsafeRequests } from './src/server/auth/csrf.ts';
 import { parseTrustProxyHops } from './src/server/auth/proxyTrust.ts';
 import { verifyRuntimeDatabaseRoles } from './src/server/db.ts';
@@ -24,6 +26,8 @@ app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/retail', retailRouter);
 app.use('/api/restaurant', restaurantRouter);
+app.use('/api/purchasing', purchaseOrderRouter);
+app.use('/api/platform-owner', platformOwnerRouter);
 app.use('/api/*', (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 
 async function start() {

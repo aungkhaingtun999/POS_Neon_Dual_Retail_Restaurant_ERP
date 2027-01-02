@@ -529,3 +529,56 @@ terminal-failure blocking.
 there is no concrete tenant/subscription SQL writer or HTTP route. The
 orchestrator is not mounted or exposed to clients. Migrations 013 and 014
 remain unapplied, and no Neon writes or deployments were performed.
+
+## 19. Dedicated Business tenant/subscription writer (2027-01-02)
+
+Added `src/server/auth/tenantOwnerApproval.ts`,
+`src/server/platformOwner/businessTenantWriter.ts`, and synthetic tests.
+
+The App Owner supplies the intended tenant-owner email as an approval target.
+The email is normalized and included in the canonical provisioning payload
+hash, but the client never supplies a user UUID. Under the live App Owner Auth
+transaction, the server resolves the email to exactly one existing
+`app_users` row with `email_verified=true` and `status='active'`, holding a
+`FOR SHARE` lock. The target identity is re-resolved before membership insert;
+a changed or inactive target is rejected.
+
+The Business writer uses a separate `PROVISIONING_DATABASE_URL` connection,
+not `DATABASE_URL` and not `AUTH_DATABASE_URL`. It acquires a transaction
+advisory lock derived from the provisioning idempotency key, then uses the
+unique subscription idempotency key as the durable recovery anchor. Tenant
+and subscription rows are inserted in one Business transaction. The tenant ID
+is generated independently as a random `store_<32 hex chars>` value and is
+never derived from the App Owner or tenant-owner UUID.
+
+On retry, the writer returns the already committed tenant only when every
+immutable tenant/subscription field matches the canonical request and the
+server-resolved owner. An existing owner email under a different idempotency
+key is not silently adopted; it requires explicit App Owner reconciliation.
+Subscription periods are generated from the database clock using the selected
+monthly or annual billing cycle. No customer/payment records are created.
+
+### Provisioning database-role isolation
+
+Added source-only migration
+`015_platform_owner_provisioning_runtime.sql`. It requires an out-of-band,
+dedicated `pos_neon_provisioner` login with no elevated role attributes or
+role memberships. The role receives only SELECT/INSERT on `tenants` and
+`subscriptions`; it has no UPDATE/DELETE and no Auth-table access.
+
+The existing tenant/subscription RLS policies trusted caller-set
+`app.role='platform_admin'` / `billing_worker'` values. That is not proof
+of App Owner identity because the ordinary business role can set a GUC. The
+new migration replaces those privileged policy branches with the dedicated
+database identity `current_user='pos_neon_provisioner'`. Ordinary
+`pos_neon_app` cannot gain platform provisioning access by setting
+`app.role`. Production startup verification now checks the dedicated
+provisioner role's exact table privileges and rejects role memberships,
+ownership, schema CREATE, or other table access.
+
+**Not applied / not configured:** migration 015 remains source-only.
+`PROVISIONING_DATABASE_URL` is not assumed to exist and must be configured
+only in the server secret manager after the dedicated role is safely
+provisioned. No role was created, no migration was applied, and no Neon data
+was written. The new Business writer has not been exposed through an HTTP
+route.

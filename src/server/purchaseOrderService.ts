@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { withAuthorizedTenantTransaction } from './db.ts';
 import { roundMoneyHalfUp } from './money.ts';
@@ -122,13 +122,14 @@ export async function createPurchaseOrderDraft(
   const lines=normalizeLines(input.lines);
   const orderedTotal=roundMoneyHalfUp(lines.reduce((sum,line)=>sum+line.orderedQty*line.unitCostOrdered,0),'ordered total');
   const receivedTotal=roundMoneyHalfUp(lines.reduce((sum,line)=>sum+line.receivedQty*line.unitCostReceived,0),'received total');
+  const fingerprint=createHash('sha256').update(JSON.stringify({poNumber,supplierId,warehouseId,currency,costPolicy:input.costPolicy??'wac',sourceType:input.sourceType??'manual',expectedDate:input.expectedDate??null,lines})).digest('hex');
   return withAuthorizedTenantTransaction(principal,tenantId,'purchaseOrderCreate',async(client)=>{
     const replay=await client.query(
-      'SELECT id,po_number FROM public.purchase_orders WHERE tenant_id=$1 AND idempotency_key=$2',
+      'SELECT id,po_number,request_fingerprint FROM public.purchase_orders WHERE tenant_id=$1 AND idempotency_key=$2',
       [tenantId,idempotencyKey]);
     if(replay.rowCount){
       const row=replay.rows[0];
-      if(row.po_number!==poNumber) throw new Error('Idempotency key was already used for a different purchase order.');
+      if(row.po_number!==poNumber || row.request_fingerprint!==fingerprint) throw new Error('Idempotency key was already used for a different purchase order payload.');
       return {id:row.id,poNumber:row.po_number,replayed:true};
     }
     const supplier=await client.query('SELECT id,name FROM public.suppliers WHERE tenant_id=$1 AND id=$2 AND is_active=true',[tenantId,supplierId]);
@@ -146,12 +147,12 @@ export async function createPurchaseOrderDraft(
       `INSERT INTO public.purchase_orders
        (id,tenant_id,po_number,supplier_id,supplier_name,warehouse_id,warehouse_name,status,
         cost_policy,source_type,import_file_name,expected_date,note,currency,ordered_total,
-        received_total,maker_id,maker_name,maker_email,idempotency_key)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'draft',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+        received_total,maker_id,maker_name,maker_email,idempotency_key,request_fingerprint)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'draft',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
       [id,tenantId,poNumber,supplierId,supplier.rows[0].name,warehouseId,warehouse.rows[0].name,
        input.costPolicy ?? 'wac',input.sourceType ?? 'manual',input.importFileName?.slice(0,160) ?? null,
        input.expectedDate ?? null,input.note?.trim().slice(0,300) ?? null,currency,orderedTotal,
-       receivedTotal,principal.userId,principal.email.slice(0,120),principal.email,idempotencyKey]);
+       receivedTotal,principal.userId,principal.email.slice(0,120),principal.email,idempotencyKey,fingerprint]);
     for(const line of lines){
       await client.query(
         `INSERT INTO public.purchase_order_items

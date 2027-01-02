@@ -311,7 +311,7 @@ test('rejects owner identity changes before writing membership', async () => {
 
 
 test('annotates membership identity conflicts as reconciliation-required without losing Business evidence', async () => {
-  const fake = fakeEnvironment();
+  const fake = fakeEnvironment({ ownerChanges: true });
   await assert.rejects(
     provisionTenantWithOwnerMembership(
       principal,

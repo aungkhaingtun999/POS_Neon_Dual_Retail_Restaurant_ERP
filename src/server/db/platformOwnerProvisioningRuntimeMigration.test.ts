@@ -20,6 +20,11 @@ test('provisioner receives only tenant and subscription select/insert grants', (
   assert.doesNotMatch(migration, /GRANT[^;]*DELETE[^;]*pos_neon_provisioner/is);
 });
 
+test('enforces case-insensitive owner email uniqueness for concurrent requests', () => {
+  assert.match(migration, /CREATE UNIQUE INDEX IF NOT EXISTS tenants_owner_email_lower_uniq/);
+  assert.match(migration, /lower\(owner_email\)/);
+});
+
 test('replaces caller-controlled platform_admin GUC policy branches', () => {
   assert.match(migration, /current_user='pos_neon_provisioner'/);
   assert.match(migration, /DROP POLICY IF EXISTS tenants_select_policy/);

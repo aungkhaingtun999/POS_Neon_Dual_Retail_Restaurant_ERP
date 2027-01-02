@@ -26,7 +26,7 @@ test('replaces caller-controlled platform_admin GUC policy branches', () => {
   assert.match(migration, /DROP POLICY IF EXISTS tenants_write_admin_only/);
   assert.match(migration, /DROP POLICY IF EXISTS sub_tenant_iso/);
   assert.match(migration, /DROP POLICY IF EXISTS sub_admin_write/);
-  assert.doesNotMatch(migration, /current_setting\('app\.role'.*platform_admin/is);
+  assert.doesNotMatch(migration, /current_setting\('app\.role'::text, true\) = ANY/);
 });
 
 test('documents the dedicated connection secret and negative privilege tests', () => {

@@ -333,3 +333,32 @@ role, route, or migration has been created. The next implementation must add
 the durable ledger in the appropriate Auth-side database boundary and prove
 its uniqueness/locking guarantees before any cross-database orchestration is
 enabled. No Neon data was changed.
+
+## 14. Auth-side owner membership writer boundary (2027-01-02)
+
+Added draft migration `013_platform_owner_membership_writer.sql` and static
+migration tests.
+
+The migration grants `pos_neon_auth` **INSERT only** on
+`tenant_memberships`. Its forced-RLS INSERT policy permits only a new
+`owner` membership with `active` status, a non-null approval timestamp,
+and `approved_by` equal to the transaction-local
+`app.current_user_id`, where that user must have an active
+`platform_owner_authorizations` row.
+
+It intentionally does not grant UPDATE or DELETE. Existing memberships cannot
+be modified or revoked through this writer boundary. The existing membership
+SELECT policy is preserved.
+
+This is defense in depth, not the complete provisioning service. Application
+code must still use the exact live App Owner session and row-lock authorization
+helper, resolve the target owner user from server-side `app_users`, verify
+that the Business DB tenant's `owner_user_id` matches that user, and commit
+the Business tenant/subscription transaction before inserting the Auth
+membership. The RLS GUC is not cryptographic proof against a compromised
+server credential.
+
+**Not applied:** migration 013 is a source artifact only. No Neon role grant,
+RLS policy, table, row, or data was changed. The dedicated Auth credential
+and a transactional membership writer have not been enabled. Static tests
+must pass in CI before this migration is considered reviewable.

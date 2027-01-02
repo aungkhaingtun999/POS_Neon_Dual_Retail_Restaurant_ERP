@@ -608,3 +608,11 @@ the dedicated `pos_neon_provisioner` role and server-only secret are
 provisioned, and all negative cross-role/RLS tests pass. No migration,
 credential, database role, deployment, or live tenant write has been
 performed.
+
+The current session middleware requires exactly one active tenant membership
+per user and does not yet implement an explicit multi-tenant selector. The
+owner resolver therefore rejects a target user who already has an active
+membership in another tenant. During a retry it permits only the same tenant
+already recorded by this idempotency request. This prevents a successful
+provisioning from creating an owner account that the existing login flow would
+then block as ambiguous.

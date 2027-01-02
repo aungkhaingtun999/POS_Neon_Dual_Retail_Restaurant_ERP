@@ -47,6 +47,9 @@ function fakeEnvironment(options: { existingTenantId?: string | null; membership
     async query(sql: string, values?: unknown[]) {
       calls.push(sql);
       if (sql.includes('set_config')) return { rowCount: 1, rows: [{ set_config: principal.userId }] };
+      if (sql.includes('FROM public.app_users')) {
+        return { rowCount: 1, rows: [{ id: ownerId, email: request.tenantOwnerEmail }] };
+      }
       if (sql.includes('INSERT INTO public.platform_owner_provisioning_requests')) {
         ledger.payload_hash = String(values?.[1] ?? '');
         return { rowCount: 1, rows: [{ ...ledger }] };
@@ -91,11 +94,13 @@ test('runs provisioning as separately authorized phases and atomically records m
   const result = await provisionTenantWithOwnerMembership(
     principal,
     request,
-    async (canonical, existingTenantId) => {
+    async (canonical, approvedOwner, existingTenantId) => {
       businessCalls += 1;
       assert.equal(canonical.idempotencyKey, request.idempotencyKey);
+      assert.equal(approvedOwner.userId, ownerId);
+      assert.equal(approvedOwner.email, request.tenantOwnerEmail);
       assert.equal(existingTenantId, null);
-      return { tenantId, tenantOwnerUserId: ownerId };
+      return { tenantId, tenantOwnerUserId: approvedOwner.userId };
     },
     fake.runAuthTransaction,
   );
@@ -136,9 +141,10 @@ test('retries an existing Business tenant without creating a second tenant', asy
   const result = await provisionTenantWithOwnerMembership(
     principal,
     request,
-    async (_canonical, existingTenantId) => {
+    async (_canonical, approvedOwner, existingTenantId) => {
       receivedExistingTenantId = existingTenantId;
-      return { tenantId, tenantOwnerUserId: ownerId };
+      assert.equal(approvedOwner.userId, ownerId);
+      return { tenantId, tenantOwnerUserId: approvedOwner.userId };
     },
     fake.runAuthTransaction,
   );
@@ -155,9 +161,9 @@ test('terminal failure blocks before invoking the Business callback', async () =
     provisionTenantWithOwnerMembership(
       principal,
       request,
-      async () => {
+      async (_canonical, approvedOwner) => {
         businessCalled = true;
-        return { tenantId, tenantOwnerUserId: ownerId };
+        return { tenantId, tenantOwnerUserId: approvedOwner.userId };
       },
       fake.runAuthTransaction,
     ),

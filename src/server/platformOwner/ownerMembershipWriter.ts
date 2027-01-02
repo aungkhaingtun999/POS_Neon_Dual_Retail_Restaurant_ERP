@@ -3,6 +3,7 @@ import type { AuthorizationPrincipal } from '../auth/authorizationPrincipal.ts';
 import {
   PlatformOwnerAuthorizationError,
   runWithPlatformOwnerAuthorization,
+  withActivePlatformOwnerAuthorization,
 } from '../auth/platformOwnerAuthorization.ts';
 
 export interface CommittedTenantOwner {
@@ -93,4 +94,20 @@ export async function provisionOwnerMembershipAfterBusinessCommit(
       created: false,
     };
   });
+}
+
+
+/** Production entry point: obtains only the dedicated Auth pool. */
+export async function provisionOwnerMembership(
+  principal: AuthorizationPrincipal,
+  expectedTenantId: string,
+  businessCommit: () => Promise<CommittedTenantOwner>,
+): Promise<OwnerMembershipResult> {
+  return withActivePlatformOwnerAuthorization(principal, (authClient) =>
+    provisionOwnerMembershipAfterBusinessCommit(
+      principal,
+      authClient,
+      expectedTenantId,
+      businessCommit,
+    ));
 }

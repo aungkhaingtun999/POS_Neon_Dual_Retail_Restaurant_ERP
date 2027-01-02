@@ -674,3 +674,51 @@ The App Owner onboarding panel is now implemented in `src/App.tsx` and `src/styl
 The latest feature-branch commits add the App Owner onboarding form and style it. Push CI and pull-request CI passed for the exact latest UI commit `f31278d5ae87b9b6699f05932a4c2f6e14ec63e6` (App checks: success). PR #2 remains open, draft, and unmerged.
 
 **Not yet verified:** local PowerShell lint/test/build after pulling the latest commit, provisioner credential setup, migrations 013–017 application, synthetic end-to-end tenant provisioning, hosted deployment, and production readiness. Do not submit the onboarding form until the isolated database role/migration review and explicit approval are complete. No tenant, subscription, or membership rows were written as part of this UI work.
+
+
+## 24. Second isolated Neon provisioning preflight (2027-01-02)
+
+A follow-up read-only catalog/data preflight was run against the same isolated
+branch `local-run-neon-integration-20270102`
+(`br-wandering-salad-bs4jxrdf`), database `pos_firebase_backup`. No DDL,
+DML, role changes, or migration execution occurred.
+
+### Results
+
+- Case-insensitive duplicate tenant owner emails: **0 groups found**. The
+  duplicate preflight in migration 015 currently has no observed data conflict.
+- Users with more than one active tenant membership: **0 users found**. The
+  duplicate preflight in migration 017 currently has no observed data conflict.
+- `pos_neon_app` and `pos_neon_auth` both remain non-superuser,
+  non-BYPASSRLS, non-CREATEROLE, non-CREATEDB, non-replication,
+  NOINHERIT login roles.
+- `pos_neon_provisioner` does **not** exist on this branch. Migration 015
+  therefore cannot yet be applied; do not substitute the database owner or
+  either existing runtime role.
+- The live catalog still contains the four legacy privileged policies:
+  `tenants_select_policy`, `tenants_write_admin_only`,
+  `sub_tenant_iso`, and `sub_admin_write`. Their administrative branches
+  still trust caller-set `app.role` values. This confirms the previously
+  identified P0 is still present and migration 015 has not been applied.
+- Current table grants still give `pos_neon_app` SELECT/INSERT/UPDATE/DELETE
+  on `tenants` and `subscriptions`. Migration 015 is intended to remove
+  the privileged RLS policy paths, not to remove these existing table grants.
+  The effective post-migration denial must therefore be proven by RLS negative
+  tests using the ordinary app role, including attempts to set
+  `app.role='platform_admin'` and `app.role='billing_worker'`. Do not
+  regard the grants alone as proof of access or denial.
+- `pos_neon_auth` currently has only SELECT on `tenant_memberships`;
+  migration 013's INSERT capability is not yet enabled. Its current grants
+  include INSERT/SELECT on `platform_owner_authorizations`, which must remain
+  server-side and must not be exposed to the browser.
+
+### Gate decision
+
+The data preflights for migrations 015 and 017 are currently clean, but the
+privilege boundary is **not ready**: the dedicated provisioner role is absent,
+the old GUC-trusting policies remain live, and migrations 013–017 have not
+been applied. Before any approved SQL change, create and verify the dedicated
+role out-of-band, review exact migration ordering and grants, and prepare
+negative tests proving the ordinary app role cannot use caller-set admin GUCs
+to read all tenants or write tenant/subscription rows. This read-only audit
+does not authorize any of those changes.

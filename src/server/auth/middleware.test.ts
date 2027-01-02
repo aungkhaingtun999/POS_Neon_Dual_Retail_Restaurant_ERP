@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requirePlatformOwner, type AuthenticatedRequest } from './middleware.ts';
+import { requirePlatformOwner, type PlatformOwnerGuardRequest } from './platformOwnerGuard.ts';
 
 function responseRecorder() {
   let statusCode = 200;
@@ -22,7 +22,7 @@ function responseRecorder() {
 test('App Owner guard rejects a request without a verified session principal', () => {
   const res = responseRecorder();
   let nextCalled = false;
-  requirePlatformOwner({} as AuthenticatedRequest, res as never, () => { nextCalled = true; });
+  requirePlatformOwner({} as PlatformOwnerGuardRequest, res as never, () => { nextCalled = true; });
   assert.equal(res.statusCode, 401);
   assert.deepEqual(res.body, { error: 'Sign-in required.' });
   assert.equal(nextCalled, false);

@@ -643,3 +643,22 @@ explicit entitled lifecycle (`Active`, `Trial`, or `Grace`) and valid
 subscription/trial/grace dates. This provisioning path therefore does not
 silently activate unpaid tenants or invent a trial duration. Activation and
 payment/trial policy remain a separate App Owner/billing decision.
+
+## 22. Database-enforced single active membership invariant (2027-01-02)
+
+The current login and tenant authorization paths require exactly one active
+tenant membership per user. The App Owner resolver checks that invariant
+before provisioning, but an application preflight alone cannot prevent a
+concurrent membership writer from racing between the check and the insert.
+
+Added source-only migration
+`017_one_active_tenant_membership_per_user.sql`. It first checks for legacy
+users with more than one active membership and aborts without changing data
+if any are found. If clean, it creates a partial unique index on
+`tenant_memberships(user_id)` where `status='active'`. This makes the
+single-active-membership rule a database concurrency invariant, not merely an
+application assumption.
+
+Migration 017 is not applied. If the preflight finds existing duplicate
+active memberships, they must be reconciled manually before considering the
+migration.

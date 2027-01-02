@@ -202,6 +202,67 @@ test('recovers the same Business tenant when Auth evidence commit fails after Bu
   assert.equal(fake.ledger.tenant_id, tenantId);
 });
 
+
+test('rolls back membership and ledger evidence together when the membership transaction commit fails', async () => {
+  const fake = fakeEnvironment({ failCommitTransaction: 3 });
+  let businessCalls = 0;
+  const ensureBusiness = async (_canonical: typeof request, approvedOwner: { userId: string }, existingTenantId: string | null) => {
+    businessCalls += 1;
+    if (businessCalls === 1) assert.equal(existingTenantId, null);
+    else assert.equal(existingTenantId, tenantId);
+    return { tenantId, tenantOwnerUserId: approvedOwner.userId };
+  };
+
+  await assert.rejects(
+    provisionTenantWithOwnerMembership(principal, request, ensureBusiness, fake.runAuthTransaction),
+    /synthetic Auth transaction commit failure/,
+  );
+  assert.equal(fake.ledger.state, 'business_committed');
+  assert.equal(fake.ledger.membership_committed_at, null);
+  assert.equal(fake.calls.some(sql => sql.includes('INSERT INTO public.tenant_memberships')), true);
+
+  const result = await provisionTenantWithOwnerMembership(
+    principal,
+    request,
+    ensureBusiness,
+    fake.runAuthTransaction,
+  );
+  assert.equal(result.ledger.state, 'completed');
+  assert.equal(result.membershipId, 'synthetic-membership-id');
+  assert.equal(result.created, true);
+  assert.equal(businessCalls, 2);
+  assert.ok(fake.ledger.membership_committed_at);
+});
+
+test('replays an existing membership after completion-ledger commit failure without duplicating it', async () => {
+  const fake = fakeEnvironment({ failCommitTransaction: 4 });
+  let businessCalls = 0;
+  const ensureBusiness = async (_canonical: typeof request, approvedOwner: { userId: string }, existingTenantId: string | null) => {
+    businessCalls += 1;
+    return { tenantId, tenantOwnerUserId: approvedOwner.userId };
+  };
+
+  await assert.rejects(
+    provisionTenantWithOwnerMembership(principal, request, ensureBusiness, fake.runAuthTransaction),
+    /synthetic Auth transaction commit failure/,
+  );
+  assert.equal(fake.ledger.state, 'membership_committed');
+  assert.ok(fake.ledger.membership_committed_at);
+  assert.equal(fake.ledger.completed_at, null);
+
+  const result = await provisionTenantWithOwnerMembership(
+    principal,
+    request,
+    ensureBusiness,
+    fake.runAuthTransaction,
+  );
+  assert.equal(result.ledger.state, 'completed');
+  assert.equal(result.created, false);
+  assert.equal(result.membershipId, 'synthetic-membership-id');
+  assert.equal(businessCalls, 2);
+  assert.equal(fake.ledger.completed_at !== null, true);
+});
+
 test('terminal failure blocks before invoking the Business callback', async () => {
   const fake = fakeEnvironment({ state: 'terminal_failure' });
   let businessCalled = false;

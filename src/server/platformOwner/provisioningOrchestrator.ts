@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import type { AuthorizationPrincipal } from '../auth/authorizationPrincipal.ts';
 import { withActivePlatformOwnerAuthorization } from '../auth/platformOwnerAuthorization.ts';
 import { resolveApprovedTenantOwner, type ApprovedTenantOwner } from '../auth/tenantOwnerApproval.ts';
+import { ensureBusinessTenant as ensureBusinessTenantInNeon } from './businessTenantWriter.ts';
 import {
   canonicalizeProvisioningRequest,
   provisioningPayloadHash,
@@ -92,7 +93,7 @@ async function insertOrReplayOwnerMembership(
 export async function provisionTenantWithOwnerMembership(
   principal: AuthorizationPrincipal,
   rawRequest: unknown,
-  ensureBusinessTenant: EnsureBusinessTenant,
+  ensureBusinessTenant: EnsureBusinessTenant = ensureBusinessTenantInNeon,
   runAuthTransaction: AuthTransactionRunner = productionAuthTransaction,
 ): Promise<ProvisioningOrchestrationResult> {
   const request = canonicalizeProvisioningRequest(rawRequest);

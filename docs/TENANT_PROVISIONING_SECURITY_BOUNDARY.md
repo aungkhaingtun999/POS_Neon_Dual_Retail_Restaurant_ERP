@@ -303,3 +303,33 @@ start; a partial unique index permits one row per tenant where
 This was schema/catalog inspection only. No tenant rows were inserted, no
 migration was applied, no role or policy was changed, and no branch data was
 modified.
+
+## 13. Provisioning retry/idempotency contract (2027-01-02)
+
+Added pure, database-independent request and ledger decision modules:
+
+- `provisioningRequest.ts` canonicalizes the allowed request fields and
+  calculates a server-side SHA-256 payload digest. Client-supplied owner IDs,
+  owner emails, state values, and payload digests are not part of the accepted
+  request contract.
+- `provisioningLedgerContract.ts` determines whether a request may start,
+  resume the Auth membership stage, finalize, replay a completed response,
+  stop after terminal failure, or require manual reconciliation.
+- A reused idempotency key with a different canonical payload is a conflict.
+- A completed retry returns the already committed tenant identity; it must
+  never create a second tenant.
+- The planner treats timestamps and tenant ID as durable evidence only after
+  the caller reads the ledger and independently verifies the matching records
+  in both databases. It is not a substitute for row locking or database
+  constraints.
+
+Synthetic unit tests cover initial requests, payload conflicts, business-only
+commit recovery, two-database completion, completed replay, contradictory
+evidence, terminal failures, and retryable recovery.
+
+**Important limitation:** these modules are pure contracts, not a persistent
+ledger or a provisioning API. No ledger table, membership writer, database
+role, route, or migration has been created. The next implementation must add
+the durable ledger in the appropriate Auth-side database boundary and prove
+its uniqueness/locking guarantees before any cross-database orchestration is
+enabled. No Neon data was changed.

@@ -13,6 +13,8 @@ export type ProvisionableCycle = 'monthly' | 'annual';
 export interface ProvisioningRequestInput {
   readonly idempotencyKey: string;
   readonly businessName: string;
+  /** App Owner-selected email; canonical user UUID is resolved server-side from Auth DB. */
+  readonly tenantOwnerEmail: string;
   readonly businessType: ProvisionableBusinessType;
   readonly tier: ProvisionableTier;
   readonly cycle: ProvisionableCycle;
@@ -66,6 +68,11 @@ export function canonicalizeProvisioningRequest(input: unknown): CanonicalProvis
     throw new ProvisioningInputError('businessName', 'Business name must contain 2–160 characters.');
   }
 
+  const tenantOwnerEmail = requireString(value.tenantOwnerEmail, 'tenantOwnerEmail').trim().toLowerCase();
+  if (tenantOwnerEmail.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(tenantOwnerEmail)) {
+    throw new ProvisioningInputError('tenantOwnerEmail', 'A valid tenant-owner email is required.');
+  }
+
   const businessType = requireString(value.businessType, 'businessType');
   if (!(PROVISIONABLE_BUSINESS_TYPES as readonly string[]).includes(businessType)) {
     throw new ProvisioningInputError('businessType', 'Unsupported business type.');
@@ -97,6 +104,7 @@ export function canonicalizeProvisioningRequest(input: unknown): CanonicalProvis
   return Object.freeze({
     idempotencyKey,
     businessName,
+    tenantOwnerEmail,
     businessType: businessType as ProvisionableBusinessType,
     tier: tier as ProvisionableTier,
     cycle: cycle as ProvisionableCycle,
@@ -113,6 +121,7 @@ export function canonicalizeProvisioningRequest(input: unknown): CanonicalProvis
 export function provisioningPayloadHash(request: CanonicalProvisioningRequest): string {
   const canonical = JSON.stringify({
     businessName: request.businessName,
+    tenantOwnerEmail: request.tenantOwnerEmail,
     businessType: request.businessType,
     tier: request.tier,
     cycle: request.cycle,

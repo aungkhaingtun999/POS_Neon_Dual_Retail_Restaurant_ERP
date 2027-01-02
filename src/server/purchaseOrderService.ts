@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';
 import { withAuthorizedTenantTransaction } from './db.ts';
-import { money } from './money.ts';
-import { quantity } from './quantity.ts';
+import { roundMoneyHalfUp } from './money.ts';
+import { validateStockQuantity } from './quantity.ts';
 
 export interface PurchaseOrderLineInput {
   productId?: string | null;
@@ -54,12 +54,13 @@ function normalizeLines(lines: PurchaseOrderLineInput[]) {
   return lines.map((line) => {
     const sku = cleanText(line.sku, 100, 'SKU');
     const productName = cleanText(line.productName, 160, 'Product name');
-    const orderedQty = quantity(line.orderedQty, 'ordered quantity');
-    if (orderedQty < 0) throw new Error('Ordered quantity cannot be negative.');
-    const unitCostOrdered = money(line.unitCostOrdered, 'ordered unit cost');
+    const orderedQty = Number(line.orderedQty);
+    if (!Number.isFinite(orderedQty) || orderedQty < 0 || (orderedQty > 0 && validateStockQuantity(orderedQty, 'ordered quantity') !== orderedQty)) throw new Error('Invalid ordered quantity.');
+    const unitCostOrdered = roundMoneyHalfUp(line.unitCostOrdered, 'ordered unit cost');
     if (unitCostOrdered < 0) throw new Error('Ordered unit cost cannot be negative.');
-    const receivedQty = quantity(line.receivedQty ?? orderedQty, 'received quantity');
-    const unitCostReceived = money(line.unitCostReceived ?? unitCostOrdered, 'received unit cost');
+    const receivedQty = Number(line.receivedQty ?? orderedQty);
+    if (!Number.isFinite(receivedQty) || receivedQty < 0 || (receivedQty > 0 && validateStockQuantity(receivedQty, 'received quantity') !== receivedQty)) throw new Error('Invalid received quantity.');
+    const unitCostReceived = roundMoneyHalfUp(line.unitCostReceived ?? unitCostOrdered, 'received unit cost');
     const isExtraItem = Boolean(line.isExtraItem);
     const varianceReason = line.varianceReason ?? (isExtraItem ? 'extra_item' : 'none');
     if (!varianceReasons.has(varianceReason)) throw new Error('Unsupported variance reason.');
@@ -119,8 +120,8 @@ export async function createPurchaseOrderDraft(
   const currency=(input.currency ?? 'MMK').toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Currency must be a three-letter code.');
   const lines=normalizeLines(input.lines);
-  const orderedTotal=money(lines.reduce((sum,line)=>sum+line.orderedQty*line.unitCostOrdered,0),'ordered total');
-  const receivedTotal=money(lines.reduce((sum,line)=>sum+line.receivedQty*line.unitCostReceived,0),'received total');
+  const orderedTotal=roundMoneyHalfUp(lines.reduce((sum,line)=>sum+line.orderedQty*line.unitCostOrdered,0),'ordered total');
+  const receivedTotal=roundMoneyHalfUp(lines.reduce((sum,line)=>sum+line.receivedQty*line.unitCostReceived,0),'received total');
   return withAuthorizedTenantTransaction(principal,tenantId,'purchaseOrderCreate',async(client)=>{
     const replay=await client.query(
       'SELECT id,po_number FROM public.purchase_orders WHERE tenant_id=$1 AND idempotency_key=$2',

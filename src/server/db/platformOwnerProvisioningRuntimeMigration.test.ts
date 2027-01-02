@@ -47,3 +47,14 @@ test('keeps the durable ledger inside the Auth-only runtime privilege allowlist'
   );
   assert.match(databaseRuntime, /platform_owner_provisioning_requests/);
 });
+
+test('runtime verification rejects provisioner sequence and SECURITY DEFINER privileges', () => {
+  const databaseRuntime = readFileSync(
+    new URL('../db.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(databaseRuntime, /has_executable_security_definer_functions/);
+  assert.match(databaseRuntime, /has_any_sequence_privileges/);
+  assert.match(databaseRuntime, /provisionerRole\.has_executable_security_definer_functions/);
+  assert.match(databaseRuntime, /provisionerRole\.has_any_sequence_privileges/);
+});

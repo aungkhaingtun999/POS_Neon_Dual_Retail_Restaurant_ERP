@@ -495,3 +495,37 @@ changed to call `recordMembershipCommit` in its membership transaction. No
 provisioning route or Business tenant/subscription writer is mounted. The
 repository and tests are source-only; migrations 013 and 014 remain unapplied.
 No Neon SQL writes, migrations, role changes, or deployments were performed.
+
+## 18. Durable provisioning saga orchestration (2027-01-02)
+
+Added `src/server/platformOwner/provisioningOrchestrator.ts` and synthetic
+failure/retry tests.
+
+The orchestration now separates the Auth-side durability boundaries:
+
+1. Revalidate the live App Owner and create/lock the idempotency ledger row.
+   Commit that request claim before any Business write.
+2. Call an injected Business tenant ensure/recovery function outside the Auth
+   transaction. It must be idempotent on the canonical idempotency key and
+   return the same tenant and server-verified tenant owner on uncertain-commit
+   retries. When a tenant ID is already recorded, the callback receives it and
+   must resolve/reuse that tenant rather than create another.
+3. Revalidate App Owner authority in a new Auth transaction and persist the
+   Business commit evidence.
+4. Revalidate again, then insert/replay the exact owner membership and record
+   `membership_committed` in the **same Auth transaction**. Either both
+   membership and ledger marker commit or neither does.
+5. Revalidate once more and mark the request completed only after both durable
+   commit markers are present.
+
+Terminal-failure rows are rejected before the Business callback can run.
+Every Auth phase uses the dedicated App Owner authorization helper and sets
+the transaction-local RLS requester context from the verified principal.
+Synthetic tests cover phase ordering, Business failure before membership,
+recovery of an already-recorded tenant, idempotent membership replay, and
+terminal-failure blocking.
+
+**Remaining boundary:** the Business tenant ensure callback is still injected;
+there is no concrete tenant/subscription SQL writer or HTTP route. The
+orchestrator is not mounted or exposed to clients. Migrations 013 and 014
+remain unapplied, and no Neon writes or deployments were performed.

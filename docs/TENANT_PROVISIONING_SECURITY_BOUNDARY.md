@@ -758,3 +758,44 @@ visibility and makes the declared `retryable_failure` /
 
 Release gate: this gap must be closed and covered by CI before enabling the
 Tenant Provisioning UI against a configured dedicated provisioner role.
+
+
+## 26. Purchase-order domain implementation audit (2027-01-02)
+
+A source-only review of `migrations/011_stock_movement_ledger.sql`,
+`migrations/012_purchase_order_domain.sql`, `purchaseOrderService.ts`,
+and `purchaseOrderRouter.ts` found that the current purchase-order domain
+supports draft creation, listing, and maker/checker transitions. Migration 012
+explicitly reserves inventory mutation for a separate receiving/posting
+service, but no receipt-posting endpoint or service is currently wired.
+
+The current draft input accepts `receivedQty` and `unitCostReceived` and
+persists these values and a received total before any stock posting workflow.
+This must not be interpreted as inventory having been received: the draft
+creation audit explicitly says inventory was not changed. The user-facing
+workflow must clearly distinguish planned/entered receipt data from posted
+inventory until the separate receipt approval and posting transaction exists.
+
+### Required implementation before purchase receiving is production-ready
+
+- Separate ordered quantities from a draft receipt proposal; do not make a
+  draft's received values appear as posted stock.
+- Implement a receipt submission and independent checker/override workflow
+  using the existing receive-maker/checker columns and status vocabulary.
+- Post receipt atomically: lock the approved PO and lines, validate remaining
+  quantities and variance reasons, create/reuse product batches and inventory
+  cost layers, update warehouse stock, append stock movements and purchase
+  records, then mark the PO posted.
+- Add an immutable receipt idempotency key and retry/replay checks. A retry
+  must not add stock, batches, cost layers, or purchase rows twice.
+- Add concurrency tests for two simultaneous receipt posts and for receipt
+  versus cancellation/edit attempts.
+- Add synthetic-only rollback tests proving all inventory and accounting
+  effects roll back together on any posting failure.
+- Keep this work source-only until the receipt schema and transaction boundary
+  are reviewed. Do not apply migrations or write to the live Neon branch.
+
+A separate API hardening change also replaces raw exception-message responses
+in the purchase-order router with generic operation errors while retaining
+authorization status codes. This prevents SQL and internal implementation
+details from being reflected directly to clients.

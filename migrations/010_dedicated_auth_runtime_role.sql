@@ -66,6 +66,25 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_rate_limits TO pos_neo
 REVOKE ALL PRIVILEGES ON SEQUENCE public.auth_audit_events_id_seq FROM PUBLIC, pos_neon_app;
 GRANT USAGE, SELECT ON SEQUENCE public.auth_audit_events_id_seq TO pos_neon_auth;
 
+-- Auth records that carry tenant_id are still protected by RLS. The auth pool
+-- must set app.current_user_id from its already verified user/session before
+-- reading memberships or appending that user's audit events.
+ALTER TABLE public.tenant_memberships ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_memberships FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS auth_user_membership_read ON public.tenant_memberships;
+CREATE POLICY auth_user_membership_read
+  ON public.tenant_memberships
+  FOR SELECT TO pos_neon_auth
+  USING (user_id::text = NULLIF(current_setting('app.current_user_id', true), ''));
+
+ALTER TABLE public.auth_audit_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.auth_audit_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS auth_user_audit_insert ON public.auth_audit_events;
+CREATE POLICY auth_user_audit_insert
+  ON public.auth_audit_events
+  FOR INSERT TO pos_neon_auth
+  WITH CHECK (user_id::text = NULLIF(current_setting('app.current_user_id', true), ''));
+
 COMMIT;
 
 -- REQUIRED OUT-OF-BAND SETUP:

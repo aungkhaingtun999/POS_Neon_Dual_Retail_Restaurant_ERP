@@ -105,6 +105,10 @@ export async function provisionTenantWithOwnerMembership(
     },
   );
 
+  if (initial.state === 'terminal_failure') {
+    throw new Error('This provisioning request is terminal and cannot be resumed.');
+  }
+
   // Phase 2: ensure or recover the Business tenant. The callback MUST be
   // idempotent by request.idempotencyKey, including uncertain commit retries.
   const business = await ensureBusinessTenant(request, initial.tenantId);

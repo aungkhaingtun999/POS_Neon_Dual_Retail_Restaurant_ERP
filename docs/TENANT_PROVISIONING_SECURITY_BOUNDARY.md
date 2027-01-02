@@ -582,3 +582,29 @@ only in the server secret manager after the dedicated role is safely
 provisioned. No role was created, no migration was applied, and no Neon data
 was written. The new Business writer has not been exposed through an HTTP
 route.
+
+## 20. App Owner provisioning API boundary (2027-01-02)
+
+Added `src/server/platformOwnerRouter.ts` and mounted it at
+`/api/platform-owner` in `server.ts`.
+
+The only new endpoint is `POST /api/platform-owner/tenants/provision`.
+It requires the HttpOnly server session and the freshly resolved App Owner
+guard, then the orchestration revalidates the exact session and active owner
+ledger inside every Auth transaction. A dedicated rate limiter is applied.
+The request body contains the idempotency key, business details, subscription
+details, and the App Owner-selected tenant-owner email. It cannot select a
+user UUID, tenant ID, membership ID, ledger state, or commit timestamps.
+
+The route returns only the Store ID, final provisioning state, and whether
+the tenant was newly created. It does not expose database errors or stack
+traces. Idempotency conflicts and reconciliation cases return conflict
+responses; other internal failures return a generic retry/reconciliation
+message.
+
+**Deployment gate:** the endpoint is source-wired but is not production-ready
+until migration 015 is reviewed/applied in the isolated synthetic database,
+the dedicated `pos_neon_provisioner` role and server-only secret are
+provisioned, and all negative cross-role/RLS tests pass. No migration,
+credential, database role, deployment, or live tenant write has been
+performed.

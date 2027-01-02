@@ -122,7 +122,7 @@ export async function createPurchaseOrderDraft(
   const lines=normalizeLines(input.lines);
   const orderedTotal=roundMoneyHalfUp(lines.reduce((sum,line)=>sum+line.orderedQty*line.unitCostOrdered,0),'ordered total');
   const receivedTotal=roundMoneyHalfUp(lines.reduce((sum,line)=>sum+line.receivedQty*line.unitCostReceived,0),'received total');
-  const fingerprint=createHash('sha256').update(JSON.stringify({poNumber,supplierId,warehouseId,currency,costPolicy:input.costPolicy??'wac',sourceType:input.sourceType??'manual',expectedDate:input.expectedDate??null,lines})).digest('hex');
+  const fingerprint=createHash('sha256').update(JSON.stringify({poNumber,supplierId,warehouseId,currency,costPolicy:input.costPolicy??'wac',sourceType:input.sourceType??'manual',importFileName:input.importFileName??null,expectedDate:input.expectedDate??null,note:input.note??null,lines})).digest('hex');
   return withAuthorizedTenantTransaction(principal,tenantId,'purchaseOrderCreate',async(client)=>{
     const replay=await client.query(
       'SELECT id,po_number,request_fingerprint FROM public.purchase_orders WHERE tenant_id=$1 AND idempotency_key=$2',

@@ -25,28 +25,7 @@ function cookieValue(req: Request, name: string): string | null {
 }
 
 
-/**
- * Gate App Owner-only routes after requireSession has freshly validated the
- * session and active platform_owner_authorizations ledger row.
- *
- * Never use this middleware without requireSession immediately before it.
- * Browser-provided owner flags are not read.
- */
-export function requirePlatformOwner(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction,
-) {
-  if (!req.auth) {
-    res.status(401).json({ error: 'Sign-in required.' });
-    return;
-  }
-  if (req.auth.isPlatformOwner !== true) {
-    res.status(403).json({ error: 'Active App Owner authorization is required.' });
-    return;
-  }
-  next();
-}
+export { requirePlatformOwner } from './platformOwnerGuard.ts';
 
 export function requireTenantRoles(...allowedRoles: TenantRole[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {

@@ -362,3 +362,46 @@ server credential.
 RLS policy, table, row, or data was changed. The dedicated Auth credential
 and a transactional membership writer have not been enabled. Static tests
 must pass in CI before this migration is considered reviewable.
+
+## 15. App Owner membership writer orchestration (2027-01-02)
+
+Added `src/server/platformOwner/ownerMembershipWriter.ts`.
+
+The writer uses the existing transaction-time App Owner authorization helper.
+The helper now passes its locked Auth client into the callback, while retaining
+FOR SHARE locks on the exact live session, active user, and active App Owner
+authorization row.
+
+The writer's required order is:
+
+1. Begin the Auth authorization transaction and lock the exact App Owner
+   session/user/authorization records.
+2. Run the injected Business DB provisioning callback. That callback must
+   commit the tenant and subscription and return the canonical tenant ID plus
+   the target owner user ID resolved from server-side identity data.
+3. Reject mismatched tenant evidence or a malformed target owner UUID.
+4. Set transaction-local `app.current_user_id` to the verified App Owner.
+5. Insert an active owner membership with the verified App Owner as
+   `approved_by`.
+6. If the unique tenant/user key already exists, replay only an exact active
+   owner membership approved by this same App Owner; otherwise require manual
+   reconciliation.
+
+The target tenant owner is deliberately distinct from the approving App Owner.
+The request does not supply the target owner's UUID. The Business callback is
+responsible for proving that the committed `tenants.owner_user_id` matches
+the server-resolved target owner.
+
+Synthetic tests cover Business-before-Auth ordering, Business failure before
+membership insert, tenant mismatch rejection, exact idempotent replay, and
+conflicting membership reconciliation.
+
+**Important failure boundary:** if Business commit succeeds and Auth membership
+insert fails, the tenant remains committed without membership. The durable
+provisioning ledger/retry workflow must recover that state. The writer does
+not pretend the two PostgreSQL databases share an atomic transaction.
+
+**Not enabled:** this code is not mounted on an HTTP route, no live Neon
+transaction has been run, and migration 013 has not been applied. The
+Business callback remains an injected contract; no tenant/subscription SQL
+writer is implemented by this module.

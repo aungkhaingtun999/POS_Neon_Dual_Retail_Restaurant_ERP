@@ -219,6 +219,71 @@ export async function verifyRuntimeDatabaseRoles(): Promise<void> {
 
   await verify(pool, 'pos_neon_app', 'public.sales');
   await verify(getAuthPool(), 'pos_neon_auth', 'public.app_users');
+
+  const provisioner = await getProvisioningPool().query(
+    `SELECT current_user AS role,
+            r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,
+            r.rolreplication,r.rolinherit,r.rolcanlogin,
+            EXISTS (
+              SELECT 1 FROM pg_auth_members m
+               WHERE m.member=r.oid OR m.roleid=r.oid
+            ) AS has_role_memberships,
+            has_schema_privilege(current_user,'public','CREATE') AS can_create_in_public,
+            EXISTS (
+              SELECT 1 FROM pg_class c
+               JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND c.relowner=r.oid
+            ) AS owns_public_relation,
+            has_table_privilege(current_user,'public.tenants','SELECT') AS can_select_tenants,
+            has_table_privilege(current_user,'public.tenants','INSERT') AS can_insert_tenants,
+            has_table_privilege(current_user,'public.tenants','UPDATE') AS can_update_tenants,
+            has_table_privilege(current_user,'public.tenants','DELETE') AS can_delete_tenants,
+            has_table_privilege(current_user,'public.subscriptions','SELECT') AS can_select_subscriptions,
+            has_table_privilege(current_user,'public.subscriptions','INSERT') AS can_insert_subscriptions,
+            has_table_privilege(current_user,'public.subscriptions','UPDATE') AS can_update_subscriptions,
+            has_table_privilege(current_user,'public.subscriptions','DELETE') AS can_delete_subscriptions,
+            EXISTS (
+              SELECT 1 FROM pg_class c
+               JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname='public' AND c.relkind IN ('r','p')
+                AND c.relname NOT IN ('tenants','subscriptions')
+                AND (
+                  has_table_privilege(current_user,c.oid,'SELECT')
+                  OR has_table_privilege(current_user,c.oid,'INSERT')
+                  OR has_table_privilege(current_user,c.oid,'UPDATE')
+                  OR has_table_privilege(current_user,c.oid,'DELETE')
+                  OR has_table_privilege(current_user,c.oid,'TRUNCATE')
+                  OR has_table_privilege(current_user,c.oid,'REFERENCES')
+                  OR has_table_privilege(current_user,c.oid,'TRIGGER')
+                )
+            ) AS has_other_table_privileges
+       FROM pg_roles r
+      WHERE r.rolname=current_user`,
+  );
+  const provisionerRole = provisioner.rows[0];
+  if (!provisionerRole
+    || provisionerRole.role !== 'pos_neon_provisioner'
+    || provisionerRole.rolsuper
+    || provisionerRole.rolbypassrls
+    || provisionerRole.rolcreaterole
+    || provisionerRole.rolcreatedb
+    || provisionerRole.rolreplication
+    || provisionerRole.rolinherit
+    || !provisionerRole.rolcanlogin
+    || provisionerRole.has_role_memberships
+    || provisionerRole.can_create_in_public
+    || provisionerRole.owns_public_relation
+    || !provisionerRole.can_select_tenants
+    || !provisionerRole.can_insert_tenants
+    || provisionerRole.can_update_tenants
+    || provisionerRole.can_delete_tenants
+    || !provisionerRole.can_select_subscriptions
+    || !provisionerRole.can_insert_subscriptions
+    || provisionerRole.can_update_subscriptions
+    || provisionerRole.can_delete_subscriptions
+    || provisionerRole.has_other_table_privileges) {
+    throw new Error('Database runtime role verification failed for pos_neon_provisioner.');
+  }
 }
 
 import type { AuthorizationPrincipal } from './auth/authorizationPrincipal.ts';

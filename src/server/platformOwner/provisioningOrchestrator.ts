@@ -103,7 +103,6 @@ export async function provisionTenantWithOwnerMembership(
       await setOwnerRlsContext(client, principal);
       return createOrLockProvisioningRequest(client, principal, request, payloadHash);
     },
-    true,
   );
 
   // Phase 2: ensure or recover the Business tenant. The callback MUST be
@@ -117,17 +116,16 @@ export async function provisionTenantWithOwnerMembership(
 
   // Phase 3: persist Business commit evidence independently. If this commit
   // is uncertain, a retry re-runs the idempotent Business ensure callback.
-  const businessLedger = await withActivePlatformOwnerAuthorization(
+  const businessLedger = await runAuthTransaction(
     principal,
     async (client) => {
       await setOwnerRlsContext(client, principal);
       return recordBusinessCommit(client, principal, request.idempotencyKey, business.tenantId);
     },
-    true,
   );
 
   // Phase 4: membership and its ledger marker share one Auth transaction.
-  const membership = await withActivePlatformOwnerAuthorization(
+  const membership = await runAuthTransaction(
     principal,
     async (client) => {
       await setOwnerRlsContext(client, principal);
@@ -140,17 +138,15 @@ export async function provisionTenantWithOwnerMembership(
       await recordMembershipCommit(client, principal, request.idempotencyKey, business.tenantId);
       return result;
     },
-    true,
   );
 
   // Phase 5: completion is an idempotent, separately authorized ledger update.
-  const completed = await withActivePlatformOwnerAuthorization(
+  const completed = await runAuthTransaction(
     principal,
     async (client) => {
       await setOwnerRlsContext(client, principal);
       return recordProvisioningCompleted(client, principal, request.idempotencyKey);
     },
-    true,
   );
 
   return {

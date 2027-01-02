@@ -18,3 +18,11 @@ test('stock movement migration enforces tenant RLS and append-only runtime grant
   assert.match(migration011, /GRANT SELECT, INSERT ON TABLE public\.stock_movements TO pos_neon_app/);
   assert.match(migration011, /REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER[\s\S]*?ON TABLE public\.stock_movements FROM pos_neon_app/);
 });
+
+test('stock movement migration retrofits tenant-safe foreign keys on an existing ledger', () => {
+  assert.match(migration011, /fk_stock_movements_tenant[\s\S]*?FOREIGN KEY \(tenant_id\) REFERENCES public\.tenants\(tenant_id\)/);
+  assert.match(migration011, /fk_stock_movements_tenant_product[\s\S]*?FOREIGN KEY \(tenant_id, product_id\)[\s\S]*?REFERENCES public\.products\(tenant_id, id\)/);
+  assert.match(migration011, /fk_stock_movements_tenant_warehouse[\s\S]*?FOREIGN KEY \(tenant_id, warehouse_id\)[\s\S]*?REFERENCES public\.warehouses\(tenant_id, id\)/);
+  assert.match(migration011, /ck_stock_movements_qty_precision/);
+  assert.match(migration011, /ck_stock_movements_cost_precision/);
+});

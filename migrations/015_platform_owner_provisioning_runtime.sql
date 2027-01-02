@@ -19,6 +19,13 @@ BEGIN
      OR NOT role_info.rolcanlogin THEN
     RAISE EXCEPTION 'pos_neon_provisioner has unsafe role attributes';
   END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_auth_members m
+     WHERE m.member=(SELECT oid FROM pg_roles WHERE rolname='pos_neon_provisioner')
+        OR m.roleid=(SELECT oid FROM pg_roles WHERE rolname='pos_neon_provisioner')
+  ) THEN
+    RAISE EXCEPTION 'pos_neon_provisioner must not have or grant role memberships';
+  END IF;
 END $role$;
 
 ALTER ROLE pos_neon_provisioner NOINHERIT;

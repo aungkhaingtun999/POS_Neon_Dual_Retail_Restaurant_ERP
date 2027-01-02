@@ -85,7 +85,7 @@ export async function runWithPlatformOwnerAuthorization<T>(
 /** Production entry point: use the dedicated Auth DB identity, never DATABASE_URL. */
 export async function withActivePlatformOwnerAuthorization<T>(
   principal: AuthorizationPrincipal,
-  work: () => Promise<T>,
+  work: (authClient: Pick<PoolClient, 'query' | 'release'>) => Promise<T>,
 ): Promise<T> {
   // Defer DB module initialization so the pure transaction helper can be unit-tested without DATABASE_URL.
   const { getAuthPool } = await import('../db.ts');
